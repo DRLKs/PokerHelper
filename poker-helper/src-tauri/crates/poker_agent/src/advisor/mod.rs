@@ -2,7 +2,7 @@ use crate::math::{legal_actions, LegalActions};
 use crate::opponent::TableReads;
 use crate::postflop::{self, PostflopStreet};
 use crate::preflop::{self, ChartError, Charts};
-use crate::range::EquityError;
+use crate::range::{EquityError, MonteCarloSeed};
 use crate::table::{Chips, Seat, Street, TableState};
 use serde::Serialize;
 use std::fmt;
@@ -128,13 +128,25 @@ pub fn advise(table: &TableState) -> Result<Advice, AdviceError> {
 /// to the habits in `reads`. Preflop, the reads change only the decision to
 /// call an all-in; the charts stay as they are.
 pub fn advise_with_reads(table: &TableState, reads: &TableReads) -> Result<Advice, AdviceError> {
+    advise_with_seed(table, reads, MonteCarloSeed::FromSystem)
+}
+
+/// Like [`advise_with_reads`], with every equity estimate drawn from `seed`.
+/// With a fixed seed the same table and reads always get the same advice,
+/// which the simulator needs to compare two versions of the engine.
+pub fn advise_with_seed(
+    table: &TableState,
+    reads: &TableReads,
+    seed: MonteCarloSeed,
+) -> Result<Advice, AdviceError> {
     let legal = legal_actions(table, table.hero()).ok_or(AdviceError::HeroCannotAct)?;
     let charts = Charts::embedded()?;
+    let postflop = |street| postflop::advise(table, &legal, charts, street, reads, seed);
     let mut advice = match table.street() {
-        Street::Preflop => preflop::advise(table, &legal, charts, reads)?,
-        Street::Flop => postflop::advise(table, &legal, charts, PostflopStreet::Flop, reads)?,
-        Street::Turn => postflop::advise(table, &legal, charts, PostflopStreet::Turn, reads)?,
-        Street::River => postflop::advise(table, &legal, charts, PostflopStreet::River, reads)?,
+        Street::Preflop => preflop::advise(table, &legal, charts, reads, seed)?,
+        Street::Flop => postflop(PostflopStreet::Flop)?,
+        Street::Turn => postflop(PostflopStreet::Turn)?,
+        Street::River => postflop(PostflopStreet::River)?,
     };
     advice.confidence = Confidence::of(table);
     Ok(advice)

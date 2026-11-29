@@ -55,6 +55,25 @@ impl fmt::Display for EquityError {
 
 impl std::error::Error for EquityError {}
 
+/// Where a Monte Carlo estimate takes its random numbers from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MonteCarloSeed {
+    /// A new seed from the operating system on every call.
+    FromSystem,
+    /// The same deals on every call with the same inputs, whatever the
+    /// number of threads.
+    Fixed(u64),
+}
+
+impl MonteCarloSeed {
+    fn base_seed(self) -> u64 {
+        match self {
+            MonteCarloSeed::FromSystem => rand::thread_rng().gen(),
+            MonteCarloSeed::Fixed(seed) => seed,
+        }
+    }
+}
+
 /// Share of the pot `hero` wins on average against one hand from each of
 /// `opponents`, drawn by weight. Split pots count as `1/k` of a win.
 ///
@@ -67,6 +86,23 @@ pub fn equity_vs_ranges(
     board: &[Card],
     opponents: &[Range],
     iterations: u32,
+) -> Result<Probability, EquityError> {
+    equity_vs_ranges_with_seed(
+        hero,
+        board,
+        opponents,
+        iterations,
+        MonteCarloSeed::FromSystem,
+    )
+}
+
+/// Like [`equity_vs_ranges`], with the Monte Carlo deals drawn from `seed`.
+pub fn equity_vs_ranges_with_seed(
+    hero: [Card; 2],
+    board: &[Card],
+    opponents: &[Range],
+    iterations: u32,
+    seed: MonteCarloSeed,
 ) -> Result<Probability, EquityError> {
     if opponents.is_empty() {
         return Ok(Probability::ONE);
@@ -100,7 +136,7 @@ pub fn equity_vs_ranges(
     };
     let equity = match live_ranges.as_slice() {
         [single_opponent] if board.len() >= 3 => deal.exact_heads_up(single_opponent),
-        _ => deal.simulate(&live_ranges, iterations)?,
+        _ => deal.simulate(&live_ranges, iterations, seed)?,
     };
     Ok(Probability::saturating(equity))
 }
@@ -124,14 +160,15 @@ pub fn equity_vs_ranges_or_wider(
     board: &[Card],
     opponents: &[Range],
     iterations: u32,
+    seed: MonteCarloSeed,
 ) -> Result<Probability, EquityError> {
-    match equity_vs_ranges(hero, board, opponents, iterations) {
+    match equity_vs_ranges_with_seed(hero, board, opponents, iterations, seed) {
         Err(EquityError::RangesCannotBeDealt) => {
             let widened: Vec<Range> = opponents
                 .iter()
                 .map(|range| range.with_weight_floor(FALLBACK_COMBO_WEIGHT))
                 .collect();
-            equity_vs_ranges(hero, board, &widened, iterations)
+            equity_vs_ranges_with_seed(hero, board, &widened, iterations, seed)
         }
         result => result,
     }
@@ -248,9 +285,14 @@ impl Deal {
         }
     }
 
-    fn simulate(&self, opponents: &[LiveCombos], iterations: u32) -> Result<f64, EquityError> {
+    fn simulate(
+        &self,
+        opponents: &[LiveCombos],
+        iterations: u32,
+        seed: MonteCarloSeed,
+    ) -> Result<f64, EquityError> {
         let chunks = iterations.div_ceil(CHUNK_SIZE);
-        let base_seed: u64 = rand::thread_rng().gen();
+        let base_seed = seed.base_seed();
         let (won, dealt) = (0..chunks)
             .into_par_iter()
             .map(|chunk| {
@@ -451,7 +493,14 @@ mod tests {
             equity_vs_ranges(hero_cards, &[], &opponents, 2_000),
             Err(EquityError::RangesCannotBeDealt)
         );
-        let equity = equity_vs_ranges_or_wider(hero_cards, &[], &opponents, 2_000).unwrap();
+        let equity = equity_vs_ranges_or_wider(
+            hero_cards,
+            &[],
+            &opponents,
+            2_000,
+            MonteCarloSeed::FromSystem,
+        )
+        .unwrap();
         assert!(
             equity.percent() < 50.0,
             "AKs against aces and more: {equity:?}"
@@ -462,10 +511,34 @@ mod tests {
     fn compatible_ranges_are_not_widened() {
         let opponents = [range("QQ")];
         let exact = equity("Ah Ad", "2h 7c Td", &opponents, 1);
-        let tolerant = equity_vs_ranges_or_wider(hero("Ah Ad"), &cards("2h 7c Td"), &opponents, 1)
-            .unwrap()
-            .percent();
+        let tolerant = equity_vs_ranges_or_wider(
+            hero("Ah Ad"),
+            &cards("2h 7c Td"),
+            &opponents,
+            1,
+            MonteCarloSeed::FromSystem,
+        )
+        .unwrap()
+        .percent();
         assert_eq!(exact, tolerant);
+    }
+
+    #[test]
+    fn a_fixed_seed_repeats_the_monte_carlo_estimate() {
+        let opponents = [range("22+, A2s+, KTo+"), Range::full()];
+        let estimate = |seed| {
+            equity_vs_ranges_with_seed(hero("9h 8h"), &[], &opponents, 5_000, seed)
+                .unwrap()
+                .percent()
+        };
+        assert_eq!(
+            estimate(MonteCarloSeed::Fixed(7)),
+            estimate(MonteCarloSeed::Fixed(7))
+        );
+        assert_ne!(
+            estimate(MonteCarloSeed::Fixed(7)),
+            estimate(MonteCarloSeed::Fixed(8))
+        );
     }
 
     #[test]

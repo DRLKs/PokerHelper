@@ -9,7 +9,7 @@ use crate::preflop::charts::{
 };
 use crate::preflop::sizing::{four_bet_to, isolation_size, open_size, three_bet_to};
 use crate::preflop::spot::{classify, PreflopSituation, PreflopSpot, Raiser};
-use crate::range::{equity_vs_ranges_or_wider, HandClass, Range};
+use crate::range::{equity_vs_ranges_or_wider, HandClass, MonteCarloSeed, Range};
 use crate::table::{BigBlinds, Chips, Position, SeatIndex, SeatStatus, TableState};
 
 const EQUITY_ITERATIONS: u32 = 20_000;
@@ -20,6 +20,7 @@ struct Spot<'a> {
     charts: &'a Charts,
     legal: &'a LegalActions,
     reads: &'a TableReads,
+    seed: MonteCarloSeed,
     hand: HandClass,
     position: Position,
     heads_up: bool,
@@ -37,12 +38,14 @@ pub fn advise(
     legal: &LegalActions,
     charts: &Charts,
     reads: &TableReads,
+    seed: MonteCarloSeed,
 ) -> Result<Advice, AdviceError> {
     let spot = Spot {
         table,
         charts,
         legal,
         reads,
+        seed,
         hand: HandClass::of(table.hero_cards())
             .expect("TableState::new rejects invalid or repeated hero cards"),
         position: table.hero_position(),
@@ -335,6 +338,7 @@ fn call_or_fold_by_equity(spot: &Spot, raiser: Raiser) -> Result<Plan, AdviceErr
         table.board(),
         &opponent_ranges,
         EQUITY_ITERATIONS,
+        spot.seed,
     )?;
     let needed = required_equity(spot.legal.to_call, table.total_pot());
     let (intent, verdict) = if equity >= needed {

@@ -7,7 +7,7 @@ use crate::table::seat::{Seat, SeatIndex};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Blinds {
     pub small: Chips,
     pub big: Chips,
@@ -69,7 +69,7 @@ impl std::error::Error for TableError {}
 /// A validated table: 2 to 6 dealt-in players, the button and the hero are
 /// dealt in, the board has 0, 3, 4 or 5 cards, every card is valid and unique,
 /// and the big blind is positive.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub struct TableState {
     seats: Vec<Seat>,
     positions: Vec<Option<Position>>,
