@@ -369,3 +369,30 @@ The second pull request, for the UI, is done:
 - The advice screen shows the instruction in a colour per action, the reason, a notice when confidence is medium or low with each issue in words, the response plan (or the answer to a raise preflop), a collapsible list of the EV of each compared action, and the actions recorded this hand.
 - Each opponent seat shows the player type, hands seen, VPIP and PFR. A small panel picks the population for unknown players and resets the opponent stats after a confirmation.
 - The replay of past hands is still to do.
+
+Phase 7 (crate `poker_sim`) has the simulator and the bot pool. Tuning is left for later pull requests, each with numbers from before and after.
+
+- `game::play_hand` plays one hand of No-Limit Hold'em: antes, blinds (the button posts the small blind heads-up), betting rounds checked against `math::legal_actions`, and showdown with side pots. The odd chips of a split go to the first winners clockwise from the button. A bot that picks an illegal action, or a payout that does not add up, ends the match with an error.
+- Bots: `random`, `calling-station`, `nit` (about one hand in eight, bets only two pair or better), `maniac` (raises 70% of hands preflop, bets the pot 70% of the time after the flop), `old-engine` (`make_decision`: all-in above 50% equity against random hands, otherwise check or fold), `engine` (`advise` without reads) and `engine-reads` (learns an `OpponentBook` during the match and calls `advise_with_reads`).
+- A match puts the hero in one seat and copies of one bot in the others, at six-max or heads-up, with 100 big blind stacks reset every hand and no rake. Duplicate dealing plays every deck once per seat with the players rotated, so each player gets every seat's cards. The result is the hero's bb/100 with a 95% confidence interval, using each deck's total over the rotations as one sample.
+- Decks are split into shards, each with its own bots, played in parallel. The same seed and shard count deal the same cards and give the bots the same random choices on any number of threads. The engine's Monte Carlo is seeded from the system, so engine decisions can still differ between runs.
+- `cargo run --release -p poker_sim -- --bot all --deals 2000 --threads 4` runs a sweep; `--help` lists the options. `--threads` defaults to half the CPU cores and also limits the engine's own simulations. `cargo test -p poker_sim` runs short seeded matches and checks the rules and chip conservation, and CI runs it.
+
+The simulator found two bugs in `poker_agent`, both fixed in the same pull request:
+
+- In multiway pots the estimated ranges can be impossible to deal together, for example two callers of a 3-bet that both hold only queens while the hero holds a queen. The advice then failed with "the opponent ranges cannot be dealt together". `range::equity_vs_ranges_or_wider` now retries with a weight of 0.001 on every combo, and the preflop and postflop engines use it.
+- `preflop_strength_order` computed its ranking with rayon inside a `LazyLock`. When the first call came from outside the rayon pool while every worker waited for the ranking, the program deadlocked. The ranking is now computed on the calling thread, with the same seeds and result.
+
+Preliminary results, engine as hero at six-max with seed 1. They come from 300 deals per bot (1,800 hands), except the random bot at 20,000 deals (120,000 hands). The full baseline is still to run, because it takes over an hour on a desktop.
+
+| Opponent | Hands | bb/100 (95% CI) |
+|---|---|---|
+| random | 120,000 | +221.7 ± 17.1 |
+| calling station | 1,800 | +2065.5 ± 422.1 |
+| nit | 1,800 | +15.2 ± 25.6 |
+| maniac | 1,800 | +128.3 ± 190.9 |
+| old engine | 1,800 | -23.3 ± 112.3 |
+| engine | 1,800 | 0.0 ± 0.0 |
+| engine with reads | 1,800 | -5.9 ± 10.3 |
+
+The engine clearly beats the random bot and the calling station. The intervals against the nit, the maniac and the old engine still include zero, so those matchups need the full run. The mirror match comes out exactly even, as duplicate dealing should make it.

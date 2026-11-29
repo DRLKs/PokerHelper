@@ -1,0 +1,10 @@
+[package]
+name = "poker_sim"
+version = "0.1.0"
+edition = "2021"
+description = "Plays the poker agent against bots and measures its win rate in big blinds per 100 hands"
+
+[dependencies]
+poker_agent = { path = "../poker_agent" }
+rand = "0.8"
+rayon = "1.10"

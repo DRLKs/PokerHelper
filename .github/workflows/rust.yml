@@ -5,11 +5,13 @@ on:
     branches: [ "main" ]
     paths:
       - 'poker-helper/src-tauri/crates/poker_agent/**'
+      - 'poker-helper/src-tauri/crates/poker_sim/**'
       - '.github/workflows/rust.yml'
   pull_request:
     branches: [ "main" ]
     paths:
       - 'poker-helper/src-tauri/crates/poker_agent/**'
+      - 'poker-helper/src-tauri/crates/poker_sim/**'
       - '.github/workflows/rust.yml'
   workflow_dispatch:  # Permite ejecutar manualmente desde GitHub
 
@@ -52,3 +54,7 @@ jobs:
     - name: Run tests (poker_agent crate)
       working-directory: ./poker-helper/src-tauri
       run: cargo test -p poker_agent --verbose
+
+    - name: Run tests (poker_sim crate)
+      working-directory: ./poker-helper/src-tauri
+      run: cargo test -p poker_sim --verbose
