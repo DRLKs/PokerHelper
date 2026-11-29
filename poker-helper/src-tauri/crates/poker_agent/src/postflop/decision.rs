@@ -14,7 +14,7 @@ use crate::postflop::texture::BoardTexture;
 use crate::postflop::validated_cards_mask;
 use crate::preflop::Charts;
 use crate::range::combo::DECK_SIZE;
-use crate::range::{equity_vs_ranges, Range};
+use crate::range::{equity_vs_ranges_or_wider, Range};
 use crate::table::{Chips, Seat, SeatIndex, TableState};
 
 const EQUITY_ITERATIONS: u32 = 20_000;
@@ -278,7 +278,7 @@ impl<'a> Spot<'a> {
     }
 
     fn equity_against(&self, ranges: &[Range]) -> Result<Probability, AdviceError> {
-        Ok(equity_vs_ranges(
+        Ok(equity_vs_ranges_or_wider(
             self.table.hero_cards(),
             self.table.board(),
             ranges,

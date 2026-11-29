@@ -105,6 +105,38 @@ pub fn equity_vs_ranges(
     Ok(Probability::saturating(equity))
 }
 
+/// Weight given to every combo the ranges leave out when they cannot be
+/// dealt together. It is small enough that the original ranges decide the
+/// result whenever they fit together.
+const FALLBACK_COMBO_WEIGHT: f32 = 0.001;
+
+/// Like [`equity_vs_ranges`], but when the ranges overlap so much that no
+/// deal gives every opponent a hand, every range gets a small weight on all
+/// combos and the equity is computed again. Estimated ranges can conflict
+/// like that in multiway pots, for example two callers of a 3-bet that both
+/// hold only queens while the hero holds a queen.
+///
+/// # Errors
+///
+/// The same as [`equity_vs_ranges`], except [`EquityError::RangesCannotBeDealt`].
+pub fn equity_vs_ranges_or_wider(
+    hero: [Card; 2],
+    board: &[Card],
+    opponents: &[Range],
+    iterations: u32,
+) -> Result<Probability, EquityError> {
+    match equity_vs_ranges(hero, board, opponents, iterations) {
+        Err(EquityError::RangesCannotBeDealt) => {
+            let widened: Vec<Range> = opponents
+                .iter()
+                .map(|range| range.with_weight_floor(FALLBACK_COMBO_WEIGHT))
+                .collect();
+            equity_vs_ranges(hero, board, &widened, iterations)
+        }
+        result => result,
+    }
+}
+
 fn mask_of(cards: &[Card], already_used: CardMask) -> Result<CardMask, EquityError> {
     let mut mask = 0;
     for card in cards {
@@ -408,6 +440,32 @@ mod tests {
             against_tight + 25.0 < against_random,
             "AJo: {against_tight} vs {against_random}"
         );
+    }
+
+    #[test]
+    fn conflicting_ranges_fall_back_to_wider_ranges() {
+        let aces = range("AA");
+        let opponents = [aces.clone(), aces];
+        let hero_cards = hero("Ah Kh");
+        assert_eq!(
+            equity_vs_ranges(hero_cards, &[], &opponents, 2_000),
+            Err(EquityError::RangesCannotBeDealt)
+        );
+        let equity = equity_vs_ranges_or_wider(hero_cards, &[], &opponents, 2_000).unwrap();
+        assert!(
+            equity.percent() < 50.0,
+            "AKs against aces and more: {equity:?}"
+        );
+    }
+
+    #[test]
+    fn compatible_ranges_are_not_widened() {
+        let opponents = [range("QQ")];
+        let exact = equity("Ah Ad", "2h 7c Td", &opponents, 1);
+        let tolerant = equity_vs_ranges_or_wider(hero("Ah Ad"), &cards("2h 7c Td"), &opponents, 1)
+            .unwrap()
+            .percent();
+        assert_eq!(exact, tolerant);
     }
 
     #[test]
