@@ -9,7 +9,7 @@ use crate::preflop::charts::{
 };
 use crate::preflop::sizing::{four_bet_to, isolation_size, open_size, three_bet_to};
 use crate::preflop::spot::{classify, PreflopSituation, PreflopSpot, Raiser};
-use crate::range::{equity_vs_ranges, HandClass, Range};
+use crate::range::{equity_vs_ranges_or_wider, HandClass, Range};
 use crate::table::{BigBlinds, Chips, Position, SeatIndex, SeatStatus, TableState};
 
 const EQUITY_ITERATIONS: u32 = 20_000;
@@ -330,7 +330,7 @@ fn call_or_fold_by_equity(spot: &Spot, raiser: Raiser) -> Result<Plan, AdviceErr
         .into_iter()
         .map(|seat| estimated_all_in_range(spot, raiser, seat))
         .collect::<Result<Vec<Range>, AdviceError>>()?;
-    let equity = equity_vs_ranges(
+    let equity = equity_vs_ranges_or_wider(
         table.hero_cards(),
         table.board(),
         &opponent_ranges,

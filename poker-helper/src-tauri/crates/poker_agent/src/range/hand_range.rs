@@ -85,6 +85,15 @@ impl Range {
         remaining
     }
 
+    /// This range with every weight raised to at least `floor`.
+    pub fn with_weight_floor(&self, floor: f32) -> Range {
+        let mut floored = self.clone();
+        for weight in floored.weights.iter_mut() {
+            *weight = weight.max(floor.clamp(0.0, 1.0));
+        }
+        floored
+    }
+
     /// Combos with a positive weight.
     pub fn weighted_combos(&self) -> impl Iterator<Item = (Combo, f32)> + '_ {
         Combo::all()

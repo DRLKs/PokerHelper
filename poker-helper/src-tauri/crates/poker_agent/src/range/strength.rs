@@ -3,7 +3,6 @@ use crate::range::combo::{CardIndex, HandClass, COMBO_COUNT, DECK_SIZE};
 use crate::range::hand_range::Range;
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
-use rayon::prelude::*;
 use std::sync::LazyLock;
 
 const DEALS_PER_CLASS: u32 = 4_000;
@@ -17,14 +16,16 @@ static STRENGTH_ORDER: LazyLock<Vec<HandClass>> =
 /// The 169 starting-hand classes from strongest to weakest, ranked by their
 /// equity against one random hand. The ranking is computed once, with a
 /// fixed seed, so it is the same on every run.
+///
+/// The first call computes the ranking on the calling thread without rayon.
+/// A parallel computation here would deadlock when the first call comes
+/// from outside the rayon pool while every worker waits for this ranking.
 pub fn preflop_strength_order() -> &'static [HandClass] {
     &STRENGTH_ORDER
 }
 
 fn rank_by_equity_against_a_random_hand() -> Vec<HandClass> {
     let mut ranked: Vec<(HandClass, f64)> = HandClass::all()
-        .collect::<Vec<_>>()
-        .into_par_iter()
         .enumerate()
         .map(|(position, class)| {
             let seed = SEED.wrapping_add(position as u64);
