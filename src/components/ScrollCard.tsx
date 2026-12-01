@@ -3,33 +3,52 @@ import { type Card, isRedSuit, rankLabel, suitSymbol } from "../lib/cards";
 
 type ScrollDirection = "down" | "up";
 
-const DIRECTION_THRESHOLD_PX = 6;
-const MAX_TILT_DEGREES = 14;
+const DEGREES_PER_PIXEL = 0.3;
+const SETTLE_DELAY_MS = 160;
+const FACE_UP_OFFSET = 0;
+const BACK_UP_OFFSET = 180;
 
-interface ScrollCardProps {
-  chapterCard: Card;
-  chapterTitle: string;
-  compact?: boolean;
+interface CardTurn {
+  angle: number;
+  settling: boolean;
 }
 
-function useScrollDirection(): { direction: ScrollDirection; tilt: number } {
-  const [direction, setDirection] = useState<ScrollDirection>("down");
-  const [tilt, setTilt] = useState(0);
+function restingAngle(angle: number, direction: ScrollDirection): number {
+  switch (direction) {
+    case "down":
+      return Math.ceil((angle - FACE_UP_OFFSET) / 360) * 360 + FACE_UP_OFFSET;
+    case "up":
+      return Math.floor((angle - BACK_UP_OFFSET) / 360) * 360 + BACK_UP_OFFSET;
+  }
+}
+
+/**
+ * Turns the card in step with the scroll distance. When scrolling stops, the
+ * card keeps turning the same way until it rests face up after scrolling
+ * down or back up after scrolling up.
+ */
+function useScrollLinkedTurn(): CardTurn {
+  const [turn, setTurn] = useState<CardTurn>({ angle: 0, settling: true });
   const lastScrollY = useRef(0);
+  const angle = useRef(0);
   const settleTimer = useRef<number>();
 
   useEffect(() => {
     lastScrollY.current = window.scrollY;
     const onScroll = () => {
       const delta = window.scrollY - lastScrollY.current;
-      if (Math.abs(delta) < DIRECTION_THRESHOLD_PX) {
+      lastScrollY.current = window.scrollY;
+      if (delta === 0) {
         return;
       }
-      lastScrollY.current = window.scrollY;
-      setDirection(delta > 0 ? "down" : "up");
-      setTilt(Math.max(-MAX_TILT_DEGREES, Math.min(MAX_TILT_DEGREES, delta * 0.4)));
+      const direction: ScrollDirection = delta > 0 ? "down" : "up";
+      angle.current += delta * DEGREES_PER_PIXEL;
+      setTurn({ angle: angle.current, settling: false });
       window.clearTimeout(settleTimer.current);
-      settleTimer.current = window.setTimeout(() => setTilt(0), 160);
+      settleTimer.current = window.setTimeout(() => {
+        angle.current = restingAngle(angle.current, direction);
+        setTurn({ angle: angle.current, settling: true });
+      }, SETTLE_DELAY_MS);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
@@ -38,16 +57,22 @@ function useScrollDirection(): { direction: ScrollDirection; tilt: number } {
     };
   }, []);
 
-  return { direction, tilt };
+  return turn;
+}
+
+interface ScrollCardProps {
+  chapterCard: Card;
+  chapterTitle: string;
+  compact?: boolean;
 }
 
 /**
- * The card that follows the reader. Scrolling down shows the face, which names
- * the current chapter; scrolling up turns it over to the back.
+ * The card that follows the reader. It turns as the page scrolls and rests on
+ * its face, which names the current chapter, after scrolling down, or on its
+ * back after scrolling up.
  */
 export function ScrollCard({ chapterCard, chapterTitle, compact = false }: ScrollCardProps) {
-  const { direction, tilt } = useScrollDirection();
-  const flipDegrees = direction === "down" ? 0 : 180;
+  const { angle, settling } = useScrollLinkedTurn();
   const colorClass = isRedSuit(chapterCard.suit) ? "text-suit-red" : "text-suit-black";
 
   return (
@@ -60,8 +85,10 @@ export function ScrollCard({ chapterCard, chapterTitle, compact = false }: Scrol
       aria-hidden="true"
     >
       <div
-        className="relative h-full w-full transition-transform duration-700 ease-[cubic-bezier(.34,1.56,.64,1)] [transform-style:preserve-3d]"
-        style={{ transform: `rotateY(${flipDegrees}deg) rotateX(${compact ? 0 : tilt}deg)` }}
+        className={`relative h-full w-full transition-transform [transform-style:preserve-3d] ${
+          settling ? "duration-500 ease-[cubic-bezier(.22,1,.36,1)]" : "duration-100 ease-linear"
+        }`}
+        style={{ transform: `rotateY(${angle}deg)` }}
       >
         <div
           className={`absolute inset-0 flex flex-col justify-between rounded-[14%/10%] border border-console-rim bg-white shadow-[0_3px_0_#d5d9de,0_18px_40px_rgba(60,65,72,.25)] [backface-visibility:hidden] ${compact ? "items-center justify-center p-1" : "p-4"} ${colorClass}`}

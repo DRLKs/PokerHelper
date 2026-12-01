@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CodeBlock, Panel, Section } from "../components/Section";
+import { Panel, Section } from "../components/Section";
 import { useInView } from "../components/useInView";
 import { type Card, isRedSuit, parseCards, rankLabel, suitSymbol } from "../lib/cards";
 
@@ -62,17 +62,6 @@ const SEATS = [
   { x: 680, y: 300, name: "seat 5", stack: "empty" },
 ];
 
-const OUTPUT_EXAMPLE = `{
-  "status": "ok",
-  "hand": ["As", "Kh"],
-  "community_cards": ["Kd", "9c", "4h", "Jh", "2s"],
-  "pot": 1250.0,
-  "call_amount": 400.0,
-  "num_opponents": 1,
-  "processing_time_ms": 412.7,
-  "confidence_avg": 0.94
-}`;
-
 const LABEL_TRANSLATION = [
   ["T", "c", "Tréboles (clubs)"],
   ["P", "s", "Picas (spades)"],
@@ -116,7 +105,7 @@ export function Eyes() {
           </p>
           <p>
             Manual entry is the main way to use PokerHelper today. The vision program still sends an older format and
-            reports one opponent; the version 2 snapshot from the previous chapter is the contract it is moving to.
+            reports one opponent. It is moving to a version 2 snapshot with every seat, stack, bet and the button.
           </p>
         </>
       }
@@ -163,7 +152,7 @@ export function Eyes() {
         ))}
       </ol>
 
-      <div className="mt-10 grid min-w-0 gap-6 lg:grid-cols-[1fr_1.1fr]">
+      <div className="mt-10 max-w-2xl">
         <Panel title="The dataset speaks Spanish">
           <p className="mb-4 text-sm leading-relaxed text-console-soft">
             The card dataset comes from Roboflow Universe and names suits by their Spanish initials. The detector
@@ -187,9 +176,6 @@ export function Eyes() {
               ))}
             </tbody>
           </table>
-        </Panel>
-        <Panel title="Example of what comes out on stdout">
-          <CodeBlock>{OUTPUT_EXAMPLE}</CodeBlock>
         </Panel>
       </div>
     </Section>

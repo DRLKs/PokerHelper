@@ -1,22 +1,4 @@
-import { CodeBlock, Panel, Section } from "../components/Section";
-
-const SNAPSHOT_EXAMPLE = `{
-  "version": 2,
-  "button_seat": 0,
-  "hero_seat": 3,
-  "blinds": { "small": 1, "big": 2, "ante": 0 },
-  "seats": [
-    { "stack": 200, "committed_this_street": 0, "status": "active", "name": "Ana" },
-    { "stack": 199, "committed_this_street": 1, "status": "active" },
-    { "stack": 198, "committed_this_street": 2, "status": "active" },
-    { "stack": 200, "committed_this_street": 0, "status": "active" },
-    { "stack": 0,   "committed_this_street": 0, "status": "empty" },
-    { "stack": 194, "committed_this_street": 6, "status": "active" }
-  ],
-  "hero_cards": ["Ah", "Kd"],
-  "board": [],
-  "pot": 0
-}`;
+import { Panel, Section } from "../components/Section";
 
 interface Program {
   name: string;
@@ -74,9 +56,6 @@ export function Pipeline() {
       </div>
 
       <div className="mt-10 grid min-w-0 gap-6">
-        <Panel title="One frame of the table, as the Eyes report it">
-          <CodeBlock>{SNAPSHOT_EXAMPLE}</CodeBlock>
-        </Panel>
         <Panel title="What the Brain does with a frame">
           <ol className="grid min-w-0 gap-5 sm:grid-cols-2 lg:grid-cols-5">
             {[

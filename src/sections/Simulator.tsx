@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CodeBlock, Panel, Section } from "../components/Section";
+import { Panel, Section } from "../components/Section";
 
 interface MatchResult {
   opponent: string;
@@ -29,9 +29,6 @@ const TOP = 24;
 const PLOT_WIDTH = WIDTH - LEFT - RIGHT;
 const HEIGHT = TOP + RESULTS.length * ROW_HEIGHT + 30;
 
-const COMMAND = `cargo run --release -p poker_sim -- \\
-  --bot all --deals 2000 --threads 4`;
-
 function isSignificant(result: MatchResult): boolean {
   return result.margin > 0 && Math.abs(result.bbPer100) > result.margin;
 }
@@ -59,20 +56,12 @@ export function Simulator() {
         </p>
       </Panel>
 
-      <div className="mt-6 grid min-w-0 gap-6 lg:grid-cols-2">
+      <div className="mt-6 max-w-3xl">
         <Panel title="Duplicate dealing cuts the luck">
           <DuplicateDiagram />
           <p className="mt-4 text-sm leading-relaxed text-console-soft">
             Each deck is played once per seat with the players rotated, so every player gets every seat's cards. Good
             and bad cards cancel out, and the engine against itself comes out at exactly zero.
-          </p>
-        </Panel>
-        <Panel title="Run it yourself">
-          <CodeBlock>{COMMAND}</CodeBlock>
-          <p className="mt-4 text-sm leading-relaxed text-console-soft">
-            Decks are split into shards played in parallel. The same seed and shard count deal the same cards and give
-            the bots the same random choices on any number of threads. The simulator has already caught two bugs: a
-            crash when estimated ranges could not be dealt together, and a deadlock in a lazily computed ranking.
           </p>
         </Panel>
       </div>
