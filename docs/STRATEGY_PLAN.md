@@ -375,24 +375,43 @@ Phase 7 (crate `poker_sim`) has the simulator and the bot pool. Tuning is left f
 - `game::play_hand` plays one hand of No-Limit Hold'em: antes, blinds (the button posts the small blind heads-up), betting rounds checked against `math::legal_actions`, and showdown with side pots. The odd chips of a split go to the first winners clockwise from the button. A bot that picks an illegal action, or a payout that does not add up, ends the match with an error.
 - Bots: `random`, `calling-station`, `nit` (about one hand in eight, bets only two pair or better), `maniac` (raises 70% of hands preflop, bets the pot 70% of the time after the flop), `old-engine` (`make_decision`: all-in above 50% equity against random hands, otherwise check or fold), `engine` (`advise` without reads) and `engine-reads` (learns an `OpponentBook` during the match and calls `advise_with_reads`).
 - A match puts the hero in one seat and copies of one bot in the others, at six-max or heads-up, with 100 big blind stacks reset every hand and no rake. Duplicate dealing plays every deck once per seat with the players rotated, so each player gets every seat's cards. The result is the hero's bb/100 with a 95% confidence interval, using each deck's total over the rotations as one sample.
-- Decks are split into shards, each with its own bots, played in parallel. The same seed and shard count deal the same cards and give the bots the same random choices on any number of threads. The engine's Monte Carlo is seeded from the system, so engine decisions can still differ between runs.
-- `cargo run --release -p poker_sim -- --bot all --deals 2000 --threads 4` runs a sweep; `--help` lists the options. `--threads` defaults to half the CPU cores and also limits the engine's own simulations. `cargo test -p poker_sim` runs short seeded matches and checks the rules and chip conservation, and CI runs it.
+- Decks are split into shards, each with its own bots, played in parallel. The same seed and shard count deal the same cards and give the bots the same random choices on any number of threads. The simulator seeds each engine bot's Monte Carlo with a hash of the table it sees, so a match gives the same result on every run and with any number of threads. The app keeps a seed from the system.
+- `cargo run --release -p poker_sim -- --bot all --deals 10000` runs the baseline below in about 10 minutes on a 12-thread desktop; `--help` lists the options. `--threads` defaults to half the CPU cores and also limits the engine's own simulations. `cargo test -p poker_sim` runs short seeded matches and checks the rules and chip conservation, and CI runs it.
 
 The simulator found two bugs in `poker_agent`, both fixed in the same pull request:
 
 - In multiway pots the estimated ranges can be impossible to deal together, for example two callers of a 3-bet that both hold only queens while the hero holds a queen. The advice then failed with "the opponent ranges cannot be dealt together". `range::equity_vs_ranges_or_wider` now retries with a weight of 0.001 on every combo, and the preflop and postflop engines use it.
 - `preflop_strength_order` computed its ranking with rayon inside a `LazyLock`. When the first call came from outside the rayon pool while every worker waited for the ranking, the program deadlocked. The ranking is now computed on the calling thread, with the same seeds and result.
 
-Preliminary results, engine as hero at six-max with seed 1. They come from 300 deals per bot (1,800 hands), except the random bot at 20,000 deals (120,000 hands). The full baseline is still to run, because it takes over an hour on a desktop.
+Baseline, engine as hero at six-max with seed 1 and 10,000 deals per bot (60,000 hands each):
 
 | Opponent | Hands | bb/100 (95% CI) |
 |---|---|---|
-| random | 120,000 | +221.7 ± 17.1 |
-| calling station | 1,800 | +2065.5 ± 422.1 |
-| nit | 1,800 | +15.2 ± 25.6 |
-| maniac | 1,800 | +128.3 ± 190.9 |
-| old engine | 1,800 | -23.3 ± 112.3 |
-| engine | 1,800 | 0.0 ± 0.0 |
-| engine with reads | 1,800 | -5.9 ± 10.3 |
+| random | 60,000 | +209.2 ± 23.5 |
+| calling station | 60,000 | +1807.5 ± 69.5 |
+| nit | 60,000 | +29.9 ± 5.6 |
+| maniac | 60,000 | +237.6 ± 38.1 |
+| old engine | 60,000 | +47.1 ± 20.2 |
+| engine | 60,000 | 0.0 ± 0.0 |
+| engine with reads | 60,000 | -13.5 ± 3.4 |
 
-The engine clearly beats the random bot and the calling station. The intervals against the nit, the maniac and the old engine still include zero, so those matchups need the full run. The mirror match comes out exactly even, as duplicate dealing should make it.
+The engine beats every exploitable bot and the old engine, with intervals clear of zero, which meets the phase 7 targets. The mirror match is exactly even, as duplicate dealing should make it. The engine with reads beats the engine without them by 13.5 bb/100, so the opponent model from phase 5 earns its keep.
+
+The first tuning pass swept the phase 4 starting values one at a time against the random bot, the nit, the maniac and the old engine, at 10,000 deals with seed 1. The goal was to keep every matchup clearly positive and then raise the average. The values tried:
+
+| Value | Current | Tried |
+|---|---|---|
+| Share of the range kept on a call | 0.55 | 0.35, 0.45, 0.65, 0.75 |
+| Share kept on a bet | 0.45 | 0.25, 0.35, 0.55, 0.65 |
+| Share kept on a raise | 0.25 | 0.10, 0.18, 0.35, 0.45 |
+| Realization out of position | 0.85 | 0.70, 0.78, 0.92, 1.00 |
+| Blend from calling by price (1) to minimum defence frequency (0) when the hero bets | 1.0 | 0.0, 0.25, 0.5, 0.75 |
+
+No value beat the current one, so all of them stay:
+
+- Against the nit every value landed between +26.7 and +32.0 bb/100, inside the ±5.6 interval of the baseline. Against the old engine all stayed between +46.5 and +53.2, and against the maniac between +236.2 and +239.3, because those hands are settled preflop or all-in where these values do not apply.
+- Against the random bot results moved between +180 and +237 with no trend across the values of a knob, which is the noise of one changed decision changing every later hand.
+- Moving away from calling by price towards minimum defence frequency only lowered results, down to +122.9 average at 0.0 against +131.7.
+- Keeping 45% of the range on a raise instead of 25% gained about 20 bb/100 against the random bot on seed 1 and again on seed 2, and nothing elsewhere. The random bot raises with any hand, so this only rewards treating raises as weak, which is wrong against people.
+
+These values only matter against opponents who play sensible postflop ranges, and the bot pool has none: its bots either ignore the board or decide preflop. Tuning them needs a bot that plays like a regular, with ranges that narrow on each street, before another sweep is worth running. Bet sizes, all-in thresholds, the implied odds share and the re-raise threshold were not swept.

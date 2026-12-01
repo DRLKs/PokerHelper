@@ -14,7 +14,7 @@ use crate::postflop::texture::BoardTexture;
 use crate::postflop::validated_cards_mask;
 use crate::preflop::Charts;
 use crate::range::combo::DECK_SIZE;
-use crate::range::{equity_vs_ranges_or_wider, Range};
+use crate::range::{equity_vs_ranges_or_wider, MonteCarloSeed, Range};
 use crate::table::{Chips, Seat, SeatIndex, TableState};
 
 const EQUITY_ITERATIONS: u32 = 20_000;
@@ -90,8 +90,9 @@ pub fn advise(
     charts: &Charts,
     street: PostflopStreet,
     reads: &TableReads,
+    seed: MonteCarloSeed,
 ) -> Result<Advice, AdviceError> {
-    let spot = Spot::read(table, legal, charts, street, reads)?;
+    let spot = Spot::read(table, legal, charts, street, reads, seed)?;
     let ranges: Vec<Range> = spot
         .opponents
         .iter()
@@ -231,6 +232,7 @@ struct Spot<'a> {
     reading: HandReading,
     texture: BoardTexture,
     realization: f64,
+    seed: MonteCarloSeed,
 }
 
 impl<'a> Spot<'a> {
@@ -240,6 +242,7 @@ impl<'a> Spot<'a> {
         charts: &Charts,
         street: PostflopStreet,
         reads: &TableReads,
+        seed: MonteCarloSeed,
     ) -> Result<Spot<'a>, AdviceError> {
         let hole = validated_cards_mask(&table.hero_cards());
         let board = validated_cards_mask(table.board());
@@ -274,6 +277,7 @@ impl<'a> Spot<'a> {
             reading: HandReading::of(hole, board),
             texture: BoardTexture::of(board),
             realization: realization(table, street),
+            seed,
         })
     }
 
@@ -283,6 +287,7 @@ impl<'a> Spot<'a> {
             self.table.board(),
             ranges,
             EQUITY_ITERATIONS,
+            self.seed,
         )?)
     }
 

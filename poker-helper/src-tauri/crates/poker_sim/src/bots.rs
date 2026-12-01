@@ -1,5 +1,5 @@
 use crate::error::SimError;
-use poker_agent::advisor::{advise, advise_with_reads, Recommendation};
+use poker_agent::advisor::{advise_with_seed, Recommendation};
 use poker_agent::core::card::Card;
 use poker_agent::core::community_cards::CommunityCards;
 use poker_agent::core::hand::Hand;
@@ -7,12 +7,14 @@ use poker_agent::evaluator::decision::make_decision;
 use poker_agent::evaluator::fast_eval::{card_bit, category, evaluate, CardMask, PAIR, TWO_PAIR};
 use poker_agent::evaluator::game_state::{CvState, OpponentState, PokerAction};
 use poker_agent::math::{legal_actions, LegalActions};
-use poker_agent::opponent::{OpponentBook, PlayerId};
-use poker_agent::range::{preflop_strength_order, HandClass};
+use poker_agent::opponent::{OpponentBook, PlayerId, TableReads};
+use poker_agent::range::{preflop_strength_order, HandClass, MonteCarloSeed};
 use poker_agent::table::{Chips, Seat, Street, TableError, TableState};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
+use std::collections::hash_map::DefaultHasher;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 
 const OLD_ENGINE_ITERATIONS: u32 = 5_000;
@@ -353,12 +355,21 @@ impl Player for OldEngine {
     }
 }
 
+/// A Monte Carlo seed that depends only on what the player sees, so a
+/// player in the same spot of the same deck decides the same way in every
+/// rotation and on every run.
+fn seed_of(view: &TableState) -> MonteCarloSeed {
+    let mut hasher = DefaultHasher::new();
+    view.hash(&mut hasher);
+    MonteCarloSeed::Fixed(hasher.finish())
+}
+
 /// The strategy engine with no reads on the opponents.
 pub struct Engine;
 
 impl Player for Engine {
     fn decide(&mut self, view: &TableState) -> Result<Recommendation, SimError> {
-        Ok(advise(view)?.recommendation)
+        Ok(advise_with_seed(view, &TableReads::none(), seed_of(view))?.recommendation)
     }
 }
 
@@ -372,7 +383,7 @@ pub struct EngineWithReads {
 impl Player for EngineWithReads {
     fn decide(&mut self, view: &TableState) -> Result<Recommendation, SimError> {
         let reads = self.book.reads(&self.players);
-        Ok(advise_with_reads(view, &reads)?.recommendation)
+        Ok(advise_with_seed(view, &reads, seed_of(view))?.recommendation)
     }
 
     fn sit_down(&mut self, players: &[PlayerId]) {

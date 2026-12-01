@@ -36,7 +36,7 @@ impl Street {
 
 /// A voluntary action. Amounts are the player's total commitment on the
 /// street after the action, so a raise from 20 to 60 is `Raise { to: 60 }`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub enum PlayerAction {
     Fold,
     Check,
@@ -54,7 +54,7 @@ impl PlayerAction {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct RecordedAction {
     pub seat: SeatIndex,
     pub street: Street,
