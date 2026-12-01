@@ -4,7 +4,8 @@ import { type Card, isRedSuit, rankLabel, suitSymbol } from "../lib/cards";
 type ScrollDirection = "down" | "up";
 
 const FLIP_AFTER_PIXELS = 40;
-const FLIP_DURATION_MS = 600;
+const FLIP_DURATION_MS = 700;
+const FULL_TURN_DEGREES = 360;
 
 /**
  * The direction the reader has kept scrolling for at least
@@ -41,6 +42,37 @@ function useSteadyScrollDirection(): ScrollDirection {
   return direction;
 }
 
+interface ShownChapter {
+  card: Card;
+  title: string;
+  turns: number;
+}
+
+/**
+ * Counts one full turn per chapter change and swaps the shown chapter while
+ * the face is hidden: halfway through the turn when the card rests face up,
+ * at once when it rests on its back.
+ */
+function useChapterTurns(card: Card, title: string, direction: ScrollDirection): ShownChapter {
+  const [shown, setShown] = useState<ShownChapter>({ card, title, turns: 0 });
+  const swapTimer = useRef<number>();
+  const chapterKey = `${card.rank}${card.suit}`;
+  const shownKey = `${shown.card.rank}${shown.card.suit}`;
+
+  useEffect(() => {
+    if (chapterKey === shownKey) {
+      return;
+    }
+    window.clearTimeout(swapTimer.current);
+    setShown((current) => ({ ...current, turns: current.turns + 1 }));
+    const swapDelay = direction === "down" ? FLIP_DURATION_MS / 2 : 0;
+    swapTimer.current = window.setTimeout(() => setShown((current) => ({ ...current, card, title })), swapDelay);
+    return () => window.clearTimeout(swapTimer.current);
+  }, [chapterKey]);
+
+  return shown;
+}
+
 interface ScrollCardProps {
   chapterCard: Card;
   chapterTitle: string;
@@ -49,12 +81,14 @@ interface ScrollCardProps {
 
 /**
  * The card that follows the reader. Scrolling down shows the face, which names
- * the current chapter; scrolling up turns it over to the back.
+ * the current chapter; scrolling up turns it over to the back. Entering a new
+ * chapter spins it once and deals that chapter's card.
  */
 export function ScrollCard({ chapterCard, chapterTitle, compact = false }: ScrollCardProps) {
   const direction = useSteadyScrollDirection();
-  const angle = direction === "down" ? 0 : 180;
-  const colorClass = isRedSuit(chapterCard.suit) ? "text-suit-red" : "text-suit-black";
+  const { card, title, turns } = useChapterTurns(chapterCard, chapterTitle, direction);
+  const angle = (direction === "down" ? 0 : 180) + turns * FULL_TURN_DEGREES;
+  const colorClass = isRedSuit(card.suit) ? "text-suit-red" : "text-suit-black";
 
   return (
     <div
@@ -75,23 +109,23 @@ export function ScrollCard({ chapterCard, chapterTitle, compact = false }: Scrol
         >
           {compact ? (
             <span className="text-center text-base font-extrabold leading-none">
-              {rankLabel(chapterCard.rank)}
+              {rankLabel(card.rank)}
               <br />
-              {suitSymbol(chapterCard.suit)}
+              {suitSymbol(card.suit)}
             </span>
           ) : (
             <>
               <span className="text-left text-2xl font-extrabold leading-none">
-                {rankLabel(chapterCard.rank)}
+                {rankLabel(card.rank)}
                 <br />
-                {suitSymbol(chapterCard.suit)}
+                {suitSymbol(card.suit)}
               </span>
-              <span className="text-center text-7xl leading-none">{suitSymbol(chapterCard.suit)}</span>
-              <span className="text-center text-[11px] font-bold uppercase tracking-widest text-console-soft">{chapterTitle}</span>
+              <span className="text-center text-7xl leading-none">{suitSymbol(card.suit)}</span>
+              <span className="text-center text-[11px] font-bold uppercase tracking-widest text-console-soft">{title}</span>
               <span className="rotate-180 text-left text-2xl font-extrabold leading-none">
-                {rankLabel(chapterCard.rank)}
+                {rankLabel(card.rank)}
                 <br />
-                {suitSymbol(chapterCard.suit)}
+                {suitSymbol(card.suit)}
               </span>
             </>
           )}
