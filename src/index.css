@@ -1,0 +1,117 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  @apply bg-console-white font-rounded text-console-ink antialiased;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    theme("colors.console.white") 0,
+    theme("colors.console.white") 3px,
+    theme("colors.console.stripe") 3px,
+    theme("colors.console.stripe") 4px
+  );
+}
+
+::selection {
+  @apply bg-sky-light text-console-ink;
+}
+
+@layer components {
+  .tile {
+    @apply rounded-[28px] border border-console-rim bg-white shadow-tile;
+  }
+
+  .tile-glass {
+    @apply rounded-[28px] border border-white/70 shadow-tile;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, rgba(244, 247, 249, 0.92) 100%);
+  }
+
+  .pill-button {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-console-rim bg-white px-4 py-2 text-sm font-bold text-console-ink shadow-button transition;
+    @apply hover:border-sky hover:text-sky-ink active:translate-y-[2px] active:shadow-pressed;
+    @apply focus-visible:outline focus-visible:outline-4 focus-visible:outline-sky-light;
+  }
+
+  .pill-button[aria-pressed="true"] {
+    @apply border-sky bg-sky-glow text-sky-ink;
+  }
+
+  .eyebrow {
+    @apply text-xs font-extrabold uppercase tracking-[0.2em] text-sky-deep;
+  }
+
+  .prose-block p {
+    @apply mb-4 leading-relaxed text-console-soft;
+  }
+
+  .prose-block strong {
+    @apply font-bold text-console-ink;
+  }
+
+  .code-inline {
+    @apply rounded-md bg-console-stripe px-1.5 py-0.5 font-mono text-[0.85em] text-sky-ink;
+  }
+
+  .felt {
+    background:
+      radial-gradient(ellipse at 50% 40%, theme("colors.felt.light") 0%, theme("colors.felt.DEFAULT") 55%, theme("colors.felt.dark") 100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes cursor-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes scan-line {
+  0% { transform: translateY(0); opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { transform: translateY(var(--scan-distance, 200px)); opacity: 0; }
+}
+
+@keyframes box-in {
+  from { stroke-dashoffset: var(--box-perimeter, 400); opacity: 0.2; }
+  to { stroke-dashoffset: 0; opacity: 1; }
+}
+
+@keyframes packet {
+  from { offset-distance: 0%; }
+  to { offset-distance: 100%; }
+}
+
+@layer components {
+  .round-button {
+    @apply flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-console-rim bg-gradient-to-b from-white to-[#eef0f2] text-console-steel shadow-button transition;
+    @apply hover:border-sky hover:text-sky active:translate-y-[2px] active:shadow-pressed;
+    @apply focus-visible:outline focus-visible:outline-4 focus-visible:outline-sky-light;
+  }
+}
