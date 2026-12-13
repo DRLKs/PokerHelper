@@ -26,6 +26,8 @@ The second tuning pass raised the share of hands the engine keeps in an opponent
 
 The [third tuning pass](./docs/STRATEGY_PLAN.md#third-tuning-pass-on-flop-and-turn-sizes) added a pot-sized bet on wet flops and a 33% bet on turns. Together they gained **1.53 ± 0.90 bb/100** against five regulars on seeds 4 and 5. The current seed 1 result is **+32.98 ± 5.23 bb/100** over 60,000 hands.
 
+The [river sizing sweep](./docs/STRATEGY_PLAN.md#fourth-tuning-pass-on-river-bet-sizes) tested 12 alternatives. None of the six checked on fresh seeds showed a clear gain against regulars, so the engine keeps 50%, 75% and 125% of the pot. Against the calling station, 33%, 75% and 150% gained **23.70 ± 11.47 bb/100** on fresh seeds.
+
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 
 | Opponent | How the bot plays | bb/100 (95% CI) |

@@ -577,11 +577,9 @@ The pool check used seed 1 and 2,000 decks (12,000 hands per setting) for each o
 
 The old-engine result was the largest potential loss. On seed 4 with 10,000 decks per setting, the change was +0.45 ± 6.04 bb/100. That bot uses fresh randomness for equity estimates. No matchup showed a consistent loss, though the short pool runs leave substantial uncertainty, especially against the random bot.
 
-#### Current defaults and next pass
+#### Flop and turn decisions
 
 Keep the pot-sized option on wet flops and the 33% option on turns. Together they gained **1.53 ± 0.90 bb/100** against five regulars on seeds 4 and 5 (120,000 hands per setting). These are additional sizes for the engine to compare when nobody has bet. The [postflop decision code](../poker-helper/src-tauri/crates/poker_agent/src/postflop/decision.rs) still uses the original dry-flop sizes, river sizes, raise multiplier and all-in thresholds.
-
-Use **+32.98 ± 5.23 bb/100** as the seed 1 baseline for the next pass. Run the [regular matchup](#regular-opponent) with 10,000 decks and 12 shards. The next sizing question is whether changing the river options of 50%, 75% and 125% improves results. Keep the other streets fixed, validate on unused seeds and check the bot pool. All-in thresholds, implied odds and the threshold for re-raising remain open.
 
 ### Simulator performance
 
@@ -607,3 +605,63 @@ Both simulator engine bots use `recommend_with_seed` to skip postflop response p
 | engine | calling-station | Six-max | 600 |
 
 For quick checks, `--deals 2000` plays 12,000 six-max hands. The optimized build took 8.1 seconds on one thread, 1.7 on six and 1.4 on twelve in single runs. Keep 10,000 decks for comparisons with the recorded baseline. Use fresh seeds for validation.
+
+### Fourth tuning pass on river bet sizes
+
+Keep **50%, 75% and 125% of the pot**. On seed 1, the best result came from 33%, 75% and 150%. It gained 0.378 bb/100 on those decks, then averaged −0.006 ± 0.236 bb/100 relative to the baseline on two fresh seeds. None of the six sets checked on fresh decks showed a clear improvement against regulars.
+
+We changed only the hero’s available opening bets on the river in a temporary build of `c49beac`. Earlier streets, opponents, raises and all-in rules stayed fixed. Each setting played five regulars on the same 10,000 decks (six rotations each, 12 shards). The baseline on seed 1 was +32.98 ± 5.23 bb/100.
+
+For each deck, we subtracted the baseline payout from the variant’s payout across all six rotations. The margins for changes against regulars are 1.96 times the standard error of those differences across decks. Each 95% interval covers one comparison. We used fresh seeds to check whether the gains held up.
+
+| Sizes (% of pot) | bb/100 | Change in bb/100 | Decks with different payouts |
+|---|---:|---:|---:|
+| 25, 50, 75, 125 | +33.27 | +0.289 ± 0.273 | 43 |
+| 33, 50, 75, 125 | +33.25 | +0.270 ± 0.260 | 37 |
+| 50, 75, 100, 125 | +32.98 | +0.003 ± 0.008 | 3 |
+| 50, 75, 125, 150 | +33.08 | +0.094 ± 0.214 | 15 |
+| 50, 100 | +32.73 | -0.251 ± 0.298 | 24 |
+| 75, 125 | +32.80 | -0.177 ± 0.315 | 27 |
+| 33, 125 | +33.27 | +0.289 ± 0.307 | 61 |
+| 50, 150 | +33.06 | +0.083 ± 0.217 | 19 |
+| 50, 75, 100 | +32.75 | -0.230 ± 0.296 | 22 |
+| 50, 75, 150 | +33.08 | +0.094 ± 0.214 | 15 |
+| 33, 75, 125 | +33.27 | +0.284 ± 0.297 | 54 |
+| 33, 75, 150 | +33.36 | +0.378 ± 0.366 | 67 |
+
+No variant changed the hero’s net payout on more than 67 of 10,000 decks. Adding a pot-sized option changed just three. Adding 150% and replacing 125% with 150% produced identical payouts on every deck. Payout counts alone cannot tell us how often the hero chose a different action.
+
+#### Validation on seeds 6 and 7
+
+We retested the five largest gains and the effect of replacing 125% with 150% alone. Each seed used 10,000 new decks per setting. The pooled column covers 120,000 hands per setting and excludes seed 1.
+
+| Sizes (% of pot) | Seed 6 change | Seed 7 change | Pooled change in bb/100 | Decks changed |
+|---|---:|---:|---:|---:|
+| 25, 50, 75, 125 | -0.042 | +0.108 | +0.033 ± 0.241 | 110 |
+| 33, 50, 75, 125 | 0.000 | +0.116 | +0.058 ± 0.224 | 91 |
+| 33, 125 | +0.018 | +0.072 | +0.045 ± 0.256 | 122 |
+| 50, 75, 150 | +0.031 | -0.038 | -0.004 ± 0.041 | 36 |
+| 33, 75, 125 | -0.041 | +0.037 | -0.002 ± 0.232 | 113 |
+| 33, 75, 150 | -0.009 | -0.002 | -0.006 ± 0.236 | 148 |
+
+#### Check against the other bots
+
+We tested 33%, 75% and 150% against the other seven bots on seed 1, with 2,000 decks each (12,000 hands per setting). The margins for the random bot, maniac and engine with reads use the 12 shard means as in the [second pass](#regression-checks). The old engine uses fresh randomness for equity estimates, so its payouts can change even with identical decisions from the hero.
+
+| Opponent | Original bb/100 | 33%, 75%, 150% | Change in bb/100 | Decks changed |
+|---|---:|---:|---:|---:|
+| nit | +31.44 | +32.29 | +0.84 ± 0.76 | 20 |
+| maniac | +295.24 | +295.24 | +0.00 ± 0.00 | 0 |
+| random | +216.96 | +216.75 | -0.21 ± 0.59 | 7 |
+| old-engine | +41.42 | +45.93 | +4.51 ± 16.06 | 156 |
+| engine | +0.00 | +0.02 | +0.02 ± 0.03 | 1 |
+| engine-reads | -3.93 | -4.44 | -0.51 ± 0.86 | 5 |
+| calling-station | +2121.91 | +2143.65 | +21.74 ± 15.40 | 211 |
+
+Against the nit, a longer check on seeds 6 and 7 (10,000 decks each) reduced the estimated gain to +0.05 ± 0.36 bb/100.
+
+Against the calling station, the gain held up at +24.37 bb/100 on seed 6 and +23.03 on seed 7. Across both seeds (2,000 decks each, 24,000 hands per setting), the change was **+23.70 ± 11.47 bb/100**. This bot checks or calls every time. The result supports testing these sizes against opponents who rarely fold. It does not justify changing the defaults for all opponents or tell us which of the two size changes helped.
+
+#### Next pass on all-in thresholds
+
+Use the [regular matchup](#regular-opponent) with seed 1, 10,000 decks and 12 shards. The baseline stays at **+32.98 ± 5.23 bb/100**. The postflop engine considers an explicit all-in up to 1.5 times the pot on the flop and turn, and twice the pot on the river. Separately, a raise or bet that commits more than a third of the starting stack for the street becomes an all-in. Test those rules separately, keep bet sizes fixed and use unused seeds for validation. Implied odds and the threshold for re-raising remain open.
