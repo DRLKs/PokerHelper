@@ -36,7 +36,7 @@ The [re-raise study](./docs/STRATEGY_PLAN.md#seventh-tuning-pass-on-planned-re-r
 
 With one opponent left, [response plans and fold limits](./docs/STRATEGY_PLAN.md#eighth-pass-on-implied-odds-in-response-plans) now account for implied odds on the flop and turn. Agreement with the engine rose from **93.93% to 97.59%** across 41,472 fresh replies. All 476,393 actions in the original hands stayed the same.
 
-The advisor now [compares expected values for each legal size](./docs/STRATEGY_PLAN.md#ninth-pass-on-two-player-response-plans) with one opponent left. It matched the engine on all **42,422 fresh replies**. Live decisions and fold summaries stayed fixed. A specific response can recommend a raise or an all-in call above the summary’s fold limit.
+The advisor [compares expected values for each legal size](./docs/STRATEGY_PLAN.md#ninth-pass-on-two-player-response-plans) with one opponent left. It matched the engine on all **42,422 fresh replies**. Follow the listed response for an exact size. When the general rule has exceptions, the [summary](./docs/STRATEGY_PLAN.md#tenth-pass-on-two-player-summaries) now applies it only to unlisted sizes.
 
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 

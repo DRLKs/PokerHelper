@@ -611,7 +611,12 @@ impl<'a> Spot<'a> {
             fold_above = CallLimit::UpTo(limit);
         }
         Ok(Some(ResponsePlan {
-            summary: fold_above_summary(fold_above, recommendation, self.table.big_blind()),
+            summary: fold_above_summary(
+                fold_above,
+                recommendation,
+                self.table.big_blind(),
+                (self.opponents.len() == 1).then_some(responses.as_slice()),
+            ),
             fold_above,
             responses,
         }))
@@ -1220,14 +1225,21 @@ mod tests {
     }
 
     #[test]
-    fn calls_any_raise_with_the_nut_flush() {
+    fn nut_flush_plan_keeps_specific_reraises_in_the_summary() {
         let advice = advice(check(
             button_against_big_blind(BUTTON, "Ah 5h", "Kh 7h 2c 9h 4s"),
             BIG_BLIND,
         ));
         let plan = advice.response_plan.expect("a bet keeps chips behind");
         assert_eq!(plan.fold_above, CallLimit::AnyBet);
-        assert_eq!(plan.summary, "Call any raise.");
+        assert!(plan
+            .responses
+            .iter()
+            .any(|bet| bet.response == PlannedResponse::ReRaise));
+        assert_eq!(
+            plan.summary,
+            "Follow the listed responses. Call any other raise."
+        );
         assert!(plan
             .responses
             .iter()
@@ -1625,7 +1637,7 @@ mod tests {
         assert_eq!(plan.fold_above, CallLimit::UpTo(Chips(364)));
         assert_eq!(
             plan.summary,
-            "Fold if they raise to more than 364 (36.4 BB)."
+            "For unlisted sizes, fold if they raise to more than 364 (36.4 BB)."
         );
         let reply = plan
             .responses

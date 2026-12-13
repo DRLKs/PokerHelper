@@ -12,7 +12,8 @@ pub struct ResponsePlan {
     pub fold_above: CallLimit,
     /// The response to each typical size, smallest first.
     pub responses: Vec<PlannedBet>,
-    /// One line the user can follow, such as `Fold if they bet more than 40 (20.0 BB).`
+    /// With one opponent, this guidance applies only to unlisted sizes
+    /// when a specific response would contradict it.
     pub summary: String,
 }
 
@@ -114,12 +115,11 @@ impl Confidence {
     }
 }
 
-/// `Fold if they bet more than X` for a hero who checked or bet, or `raise
-/// to more than X` after a raise.
 pub(crate) fn fold_above_summary(
     fold_above: CallLimit,
     after: Recommendation,
     big_blind: Chips,
+    heads_up_responses: Option<&[PlannedBet]>,
 ) -> String {
     let (noun, verb) = match after {
         Recommendation::Check => ("bet", "bet"),
@@ -129,12 +129,30 @@ pub(crate) fn fold_above_summary(
         | Recommendation::RaiseTo { .. }
         | Recommendation::AllIn { .. } => ("raise", "raise to"),
     };
+    let responses = heads_up_responses.unwrap_or_default();
     match fold_above {
+        CallLimit::AnyBet
+            if responses
+                .iter()
+                .any(|bet| bet.response != PlannedResponse::Call) =>
+        {
+            format!("Follow the listed responses. Call any other {noun}.")
+        }
         CallLimit::AnyBet => format!("Call any {noun}."),
-        CallLimit::UpTo(limit) => format!(
-            "Fold if they {verb} more than {limit} ({}).",
-            limit.in_big_blinds(big_blind)
-        ),
+        CallLimit::UpTo(limit) => {
+            let instruction = if responses
+                .iter()
+                .any(|bet| bet.total > limit && bet.response != PlannedResponse::Fold)
+            {
+                "For unlisted sizes, fold"
+            } else {
+                "Fold"
+            };
+            format!(
+                "{instruction} if they {verb} more than {limit} ({}).",
+                limit.in_big_blinds(big_blind)
+            )
+        }
     }
 }
 
@@ -184,16 +202,83 @@ mod tests {
     fn summarises_the_fold_limit() {
         let big_blind = Chips(2);
         assert_eq!(
-            fold_above_summary(CallLimit::UpTo(Chips(40)), Recommendation::Check, big_blind),
+            fold_above_summary(
+                CallLimit::UpTo(Chips(40)),
+                Recommendation::Check,
+                big_blind,
+                None,
+            ),
             "Fold if they bet more than 40 (20.0 BB)."
         );
         assert_eq!(
             fold_above_summary(
                 CallLimit::AnyBet,
                 Recommendation::BetTo { total: Chips(6) },
-                big_blind
+                big_blind,
+                None,
             ),
             "Call any raise."
+        );
+    }
+
+    #[test]
+    fn a_call_above_the_limit_takes_priority_over_the_fold_summary() {
+        let responses = [
+            PlannedBet {
+                total: Chips(40),
+                response: PlannedResponse::Call,
+            },
+            PlannedBet {
+                total: Chips(50),
+                response: PlannedResponse::Fold,
+            },
+            PlannedBet {
+                total: Chips(80),
+                response: PlannedResponse::Call,
+            },
+        ];
+        let summary = |bets: &[PlannedBet]| {
+            fold_above_summary(
+                CallLimit::UpTo(Chips(40)),
+                Recommendation::Check,
+                Chips(2),
+                Some(bets),
+            )
+        };
+        assert_eq!(
+            summary(&responses[..2]),
+            "Fold if they bet more than 40 (20.0 BB)."
+        );
+        assert_eq!(
+            summary(&responses),
+            "For unlisted sizes, fold if they bet more than 40 (20.0 BB)."
+        );
+    }
+
+    #[test]
+    fn call_any_bet_applies_only_to_unlisted_sizes_when_the_plan_raises() {
+        let responses = [
+            PlannedBet {
+                total: Chips(20),
+                response: PlannedResponse::ReRaise,
+            },
+            PlannedBet {
+                total: Chips(80),
+                response: PlannedResponse::Call,
+            },
+        ];
+        let summary = |bets: &[PlannedBet]| {
+            fold_above_summary(
+                CallLimit::AnyBet,
+                Recommendation::Check,
+                Chips(2),
+                Some(bets),
+            )
+        };
+        assert_eq!(summary(&responses[1..]), "Call any bet.");
+        assert_eq!(
+            summary(&responses),
+            "Follow the listed responses. Call any other bet."
         );
     }
 }

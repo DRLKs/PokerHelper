@@ -354,7 +354,7 @@ Phase 5 (module `opponent`) works as planned, with these choices and gaps:
 
 Phase 6 is split in two pull requests. The first, for the backend, is done:
 
-- `Advice` now carries `response_plan`, `ev_by_action` and `confidence`. The response plan exists after the flop when the hero checks with an opponent still to act (bets of 33%, 50%, 75% and 100% of the pot and all-in) or bets or raises with chips behind (raises to 2.5, 3 and 4 times and all-in). It gives `fold_above`, the largest bet or raise-to the hero can still call, and a one-line summary such as `Fold if they bet more than 40 (20.0 BB).` After a check, opponents who act later are assumed to bet with their betting range.
+- `Advice` now carries `response_plan`, `ev_by_action` and `confidence`. The response plan exists after the flop when the hero checks with an opponent still to act (bets of 33%, 50%, 75% and 100% of the pot and all-in) or bets or raises with chips behind (raises to 2.5, 3 and 4 times and all-in). It gives `fold_above`, the usual call limit in chips committed by the opponent this street, and a short summary. With one opponent left, [listed responses take priority](#tenth-pass-on-two-player-summaries). After a check, opponents who act later are assumed to bet with their betting range.
 - `ev_by_action` lists fold, check or call and every bet or raise size the engine compared, best first, in chips. Preflop it is empty because the charts decide.
 - `confidence` is high, medium or low. It drops to medium with three or more players in the pot, and to low when an opponent reached the flop with no recorded preflop action or when the chips on the table stopped adding up between two frames of the same hand.
 - `session::AdvisorSession` holds the hand tracker, the opponent book and who sits in each seat. Each frame returns the advice, the history and each opponent's profile, and records the previous hand when a new one starts.
@@ -917,3 +917,23 @@ We compared the advisor with `db97bca` on new decks using the same blinds, 100 b
 Agreement rose from 41,340 of 42,422 replies (97.45%) to 42,422 of 42,422. In 482 plans the advisor corrected 752 calls and seven folds to raises, and 323 raises to calls. No correct reply changed. The legal sizes and replayed actions matched across versions. All 478,034 live actions and amounts in 68,000 hands matched as well. This measures agreement on the sampled decisions. It gives no evidence of a change in win rate.
 
 All 9,436 fold limits and summary texts matched exactly. The summary describes the price of calling and can disagree with an individual response. On these fresh decks 247 all-in calls already exceeded the displayed limit. Seven corrected turn responses also recommend a raise above it. For those sizes the individual response matches the engine.
+
+### Tenth pass on two-player summaries
+
+With one opponent left, follow the listed response for an exact size. If any row contradicts the general rule, the Rust advisor now limits that rule to unlisted sizes. The numeric call limit, individual responses and UI stay the same. Multiway summaries keep their previous wording.
+
+On seeds 24 and 25, 247 plans told the player to fold above a limit while listing a call or raise above it. Another 1,539 said to call any bet or raise while listing at least one raise. The updated summaries resolved all 1,786 conflicts on these seeds. We count each summary once, even when several rows contradict it.
+
+We compared the new wording with `159a3b9` on fresh decks against regulars using the ninth pass replay settings. For each plan we checked the summary against every listed response. We also compared each legal size and action with an independent replay.
+
+| Format | Seed | Decks | Plans | Conflicting “Fold” | Conflicting “Call any” | Conflicts after |
+|---|---:|---:|---:|---:|---:|---:|
+| Heads-up | 26 | 4,000 | 2,577 | 76 | 380 | 0 |
+| Six-max, two left | 27 | 10,000 | 6,994 | 191 | 1,161 | 0 |
+
+Only the 1,808 conflicting summaries changed. The other 7,763 kept their exact text. All 9,571 call limits, 43,113 individual replies and 479,669 live actions and amounts matched the baseline. This check covers the listed sizes. It does not establish which action the engine would choose at every unlisted size.
+
+Two examples show why the exceptions matter.
+
+- On seed 26, deal 12, seat 0 on the flop, the plan re-raises against 248, 297 and 396 but calls 975. The summary now reads “Follow the listed responses. Call any other raise.”
+- On seed 27, deal 7,446, seat 1 on the turn, the plan raises against 297 and folds against 396 and 807. The summary now reads “For unlisted sizes, fold if they bet more than 286 (28.6 BB).”
