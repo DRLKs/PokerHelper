@@ -40,7 +40,9 @@ The advisor [compares expected values for each legal size](./docs/STRATEGY_PLAN.
 
 For [unlisted sizes](./docs/STRATEGY_PLAN.md#eleventh-pass-on-unlisted-bets-and-raises), the summary matched the engine on whether to fold in **98.67%** of 100,573 samples. The distinction between calling and raising was less reliable. Where the summary said to call any unlisted size, the engine raised in **79.37%** of samples. These rates give each sampled size equal weight.
 
-In a [follow-up experiment](./docs/STRATEGY_PLAN.md#twelfth-pass-on-evaluating-an-unlisted-amount), evaluating the requested amount matched the engine on all **231,605** distinct wagers across four fresh seeds. Median time was about 29 µs with cached calculations and 1.49 to 1.85 ms when rebuilding them for the first query. The experiment left the advisor unchanged.
+In a [follow-up experiment](./docs/STRATEGY_PLAN.md#twelfth-pass-on-evaluating-an-unlisted-amount), evaluating the requested amount matched the engine on all **231,605** distinct wagers across four fresh seeds.
+
+The [read-only wager query](./docs/STRATEGY_PLAN.md#exact-wager-query) is available through Rust and Tauri. With one opponent left after the flop is dealt, it evaluates a legal bet or raise after the hero’s recommended action. It uses the latest observed table without adding either action to the hand. The UI still shows the standard response plan.
 
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 

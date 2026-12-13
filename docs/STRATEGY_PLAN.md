@@ -358,7 +358,7 @@ Phase 6 is split in two pull requests. The first, for the backend, is done:
 - `ev_by_action` lists fold, check or call and every bet or raise size the engine compared, best first, in chips. Preflop it is empty because the charts decide.
 - `confidence` is high, medium or low. It drops to medium with three or more players in the pot, and to low when an opponent reached the flop with no recorded preflop action or when the chips on the table stopped adding up between two frames of the same hand.
 - `session::AdvisorSession` holds the hand tracker, the opponent book and who sits in each seat. Each frame returns the advice, the history and each opponent's profile, and records the previous hand when a new one starts.
-- The Tauri commands are `observe_table`, `opponent_population`, `set_opponent_population` and `reset_opponents`. The opponent stats are saved to `opponents.json` in the app data directory after each hand; a file that cannot be parsed is renamed to `opponents.json.unreadable`.
+- The Tauri commands are `observe_table`, [`response_to_wager`](#exact-wager-query), `opponent_population`, `set_opponent_population` and `reset_opponents`. The app saves opponent stats to `opponents.json` in its data directory after each hand. It renames an unreadable file to `opponents.json.unreadable`.
 
 The second pull request, for the UI, is done:
 
@@ -1051,3 +1051,37 @@ All three methods corrected the same 1,095 predictions at one chip below all-in.
 The 16 midpoints plus the near-all-in size took a median of 573 µs to prepare and 19 ns per lookup. This method missed 14 of 14,378 boundary checks. Exact evaluation matched all 117,008 distinct wagers on these two seeds, including the 594 that appeared in both samples. Its median was 29.3 µs with cached calculations and 1.85 ms including setup for the first query. All 477,344 live actions and 9,384 summaries matched the control run.
 
 Across all four seeds the exact calculation matched the engine in all 231,605 replays. For a known wager, the next implementation to test is an exact query on demand. A saved response table makes sense when the same plan must answer many queries and occasional errors are acceptable.
+
+### Exact wager query
+
+`AdvisorSession::response_to_wager` uses the last table accepted by `observe` and the current opponent profiles. It rebuilds the hero’s recommendation, applies it to a copy of the table and evaluates the opponent’s exact wager with the same decision code as the listed responses. It leaves the hand history and opponent book intact. The UI does not call it yet.
+
+After `observe_table`, invoke the Tauri command `response_to_wager` with `{"opponentTotal": 31}` to test an opponent’s total commitment of 31 chips on this street. The amount includes chips the opponent has already put in. For example, after a bet of 10 and a raise to 31, a call costs 21 more chips.
+
+```json
+{
+  "after": { "kind": "bet_to", "total": 10 },
+  "opponent_total": 31,
+  "response": "call",
+  "recommendation": { "kind": "call", "amount": 21 }
+}
+```
+
+`after` identifies the assumed hero action. A call reports the extra chips in `amount`. A raise or all-in reports the hero’s street `total`. Use `response` to distinguish an all-in call (`call`) from an all-in raise (`re_raise`). A fold has no chip amount.
+
+The query requires a postflop decision with exactly one opponent left who can bet after a check or raise after a wager. It rejects totals outside the opponent’s legal bounds and reports those bounds. A check that ends the street, a call, a fold or a hero all-in leaves no wager to evaluate. An unsuccessful observation leaves the last accepted table in place.
+
+#### Validation on fresh decks
+
+A temporary simulator build tested `advisor::response_to_wager` against regulars without reads, using the [previous sampling method](#eleventh-pass-on-unlisted-bets-and-raises) plus every listed total. For each query, we checked the assumed hero action and opponent total, applied both actions to a separate hand and compared the result with `recommend_with_seed`. We checked the action category and the exact chip amount, including whether an all-in called or raised.
+
+| Format | Seed | Decks | Plans | Listed | Unlisted | Mismatches |
+|---|---:|---:|---:|---:|---:|---:|
+| Heads-up | 34 | 4,000 | 2,544 | 11,533 | 31,724 | 0 |
+| Six-max, two left | 35 | 10,000 | 6,899 | 30,952 | 86,284 | 0 |
+
+All 160,493 queries matched. The 118,008 unlisted wagers included 103,873 samples across the legal range and 14,742 checks around the fold limit, with 607 overlaps counted once. The query distinguished 2,165 all-in calls from 23,181 all-in raises. Across 68,000 hands, all 478,704 live actions and amounts, 9,443 summaries and 42,485 listed responses matched the control runs from before the change.
+
+On a Ryzen 5 5500U with six simulator threads, the release build took a median of 2.39 ms per query and 13.41 ms at the 95th percentile. These timings include rebuilding the current recommendation and evaluating the requested wager. They exclude session locking, profile lookup and Tauri communication. Some tests ran concurrently, so timings are approximate.
+
+Separate tests checked opponent profiles, short all-ins, invalid totals and unchanged session state. A Tauri mock test invoked both commands and checked the serialized result.

@@ -18,6 +18,9 @@ tokio = { version = "1", features = ["full"] }
 # Local poker agent crate
 poker_agent = { path = "crates/poker_agent" }
 
+[dev-dependencies]
+tauri = { version = "1.5", features = ["test"] }
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 

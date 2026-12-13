@@ -1,7 +1,7 @@
 use crate::advisor::report::fold_above_summary;
 use crate::advisor::{
     recommendation_for, ActionValue, Advice, AdviceError, Confidence, Intent, PlannedBet,
-    PlannedResponse, Recommendation, ResponsePlan,
+    PlannedResponse, Recommendation, ResponsePlan, WagerError, WagerResponse,
 };
 use crate::evaluator::fast_eval::CardMask;
 use crate::math::price::{implied_odds_needed, max_callable_bet, required_equity};
@@ -133,6 +133,48 @@ pub(crate) fn recommend(
 ) -> Result<Recommendation, AdviceError> {
     let spot = Spot::read(table, legal, charts, street, reads, seed)?;
     Ok(spot.evaluate()?.chosen.recommendation)
+}
+
+pub(crate) fn response_to_wager(
+    table: &TableState,
+    legal: &LegalActions,
+    charts: &Charts,
+    street: PostflopStreet,
+    reads: &TableReads,
+    opponent_total: Chips,
+) -> Result<WagerResponse, WagerError> {
+    let spot = Spot::read(
+        table,
+        legal,
+        charts,
+        street,
+        reads,
+        MonteCarloSeed::FromSystem,
+    )?;
+    let [opponent] = spot.opponents.as_slice() else {
+        return Err(WagerError::NotHeadsUp);
+    };
+    let after = spot.evaluate()?.chosen.recommendation;
+    let (hero_total, narrowing) = match after {
+        Recommendation::Check if spot.acts_after_hero(opponent) => (Chips::ZERO, Narrowing::BET),
+        Recommendation::BetTo { total } | Recommendation::RaiseTo { total } => {
+            (total, Narrowing::RAISE)
+        }
+        Recommendation::Check
+        | Recommendation::Call { .. }
+        | Recommendation::Fold
+        | Recommendation::AllIn { .. } => return Err(WagerError::NoWager),
+    };
+    let facing = spot.facing_wager(opponent, hero_total, opponent_total)?;
+    let range = spot.narrowed(&opponent.range, narrowing.scaled(opponent.betting_scale));
+    let equity = spot.equity_against(std::slice::from_ref(&range))?;
+    let chosen = spot.heads_up_decision(&facing, opponent, &range, equity)?;
+    Ok(WagerResponse {
+        after,
+        opponent_total,
+        response: chosen.line.planned_response(),
+        recommendation: chosen.recommendation,
+    })
 }
 
 struct Evaluation {
@@ -622,21 +664,44 @@ impl<'a> Spot<'a> {
         }))
     }
 
+    fn facing_wager(
+        &self,
+        opponent: &Opponent,
+        hero_total: Chips,
+        opponent_total: Chips,
+    ) -> Result<TableState, WagerError> {
+        let after_hero = self
+            .table
+            .after_check_or_wager(self.table.hero(), hero_total);
+        let bounds = legal_actions(&after_hero, opponent.index)
+            .and_then(|actions| actions.raise)
+            .ok_or(WagerError::NoWager)?;
+        if !(bounds.min_to..=bounds.max_to).contains(&opponent_total) {
+            return Err(WagerError::InvalidTotal {
+                total: opponent_total,
+                bounds,
+            });
+        }
+        Ok(after_hero.after_check_or_wager(opponent.index, opponent_total))
+    }
+
+    fn acts_after_hero(&self, opponent: &Opponent) -> bool {
+        opponent.seat.status.can_act()
+            && self
+                .table
+                .position_of(opponent.index)
+                .is_some_and(|position| {
+                    !self.table.hero_position().is_in_position_against(position)
+                })
+    }
+
     /// Opponents who still act on this street after the hero checks are
     /// assumed to bet with their betting range; the others keep theirs.
     fn plan_after_check(&self) -> Result<Option<(CallLimit, Vec<PlannedBet>)>, AdviceError> {
-        let hero_position = self.table.hero_position();
-        let acts_after_hero = |opponent: &Opponent| {
-            opponent.seat.status.can_act()
-                && self
-                    .table
-                    .position_of(opponent.index)
-                    .is_some_and(|position| !hero_position.is_in_position_against(position))
-        };
         let mut anyone_can_bet = false;
         let mut ranges = Vec::with_capacity(self.opponents.len());
         for opponent in &self.opponents {
-            if acts_after_hero(opponent) {
+            if self.acts_after_hero(opponent) {
                 anyone_can_bet = true;
                 ranges.push(self.narrowed(
                     &opponent.range,
@@ -751,19 +816,22 @@ impl<'a> Spot<'a> {
         let mut responses = Vec::with_capacity(sizes.len());
         for total in sizes.into_iter().filter(|&size| size >= bounds.min_to) {
             let facing = after_hero.after_check_or_wager(opponent.index, total);
-            let response = self.heads_up_response(&facing, opponent, range, equity)?;
+            let response = self
+                .heads_up_decision(&facing, opponent, range, equity)?
+                .line
+                .planned_response();
             responses.push(PlannedBet { total, response });
         }
         Ok(responses)
     }
 
-    fn heads_up_response(
+    fn heads_up_decision(
         &self,
         table: &TableState,
         opponent: &Opponent,
         range: &Range,
         equity: Probability,
-    ) -> Result<PlannedResponse, AdviceError> {
+    ) -> Result<Candidate, AdviceError> {
         let legal = legal_actions(table, table.hero()).ok_or(AdviceError::HeroCannotAct)?;
         let facing = Spot {
             table,
@@ -779,11 +847,7 @@ impl<'a> Spot<'a> {
             realization: realization(table, self.street),
             ..*self
         };
-        Ok(facing
-            .evaluate_with_equity(equity)?
-            .chosen
-            .line
-            .planned_response())
+        Ok(facing.evaluate_with_equity(equity)?.chosen)
     }
 
     fn multiway_responses(
@@ -913,7 +977,10 @@ fn realization(table: &TableState, street: PostflopStreet) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use crate::advisor::{advise, advise_with_reads, Advice, PlannedResponse, Recommendation};
+    use crate::advisor::{
+        advise, advise_with_reads, response_to_wager, Advice, PlannedResponse, Recommendation,
+        WagerError,
+    };
     use crate::math::{legal_actions, CallLimit};
     use crate::opponent::{Frequency, PlayerProfile, PlayerStats, Population, TableReads};
     use crate::table::state::tests::{cards, seat, six_max_preflop};
@@ -1562,6 +1629,74 @@ mod tests {
     }
 
     #[test]
+    fn exact_wager_uses_the_raise_total_and_calls_only_the_difference() {
+        let mut setup = heads_up_flop("9d Jd", "8c Jc Td");
+        setup.hero = SeatIndex(BUTTON);
+        let checked = check(setup, 1);
+        let table = TableState::new(checked.clone()).unwrap();
+        let reads = TableReads::none();
+        let result = response_to_wager(&table, &reads, Chips(31)).unwrap();
+        assert_eq!(result.after, Recommendation::BetTo { total: Chips(10) });
+        assert_eq!(result.response, PlannedResponse::Call);
+        assert_eq!(
+            result.recommendation,
+            Recommendation::Call { amount: Chips(21) }
+        );
+        let replay = raise(bet(checked, BUTTON, 10), 1, 31);
+        assert_eq!(result.recommendation, advice(replay).recommendation);
+        for total in [Chips(19), Chips(196), Chips(u64::MAX)] {
+            assert_eq!(
+                response_to_wager(&table, &reads, total),
+                Err(WagerError::InvalidTotal {
+                    total,
+                    bounds: crate::math::RaiseBounds {
+                        min_to: Chips(20),
+                        max_to: Chips(195)
+                    }
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn exact_wager_rejects_a_closing_check_and_a_multiway_hand() {
+        let checked = check(
+            button_against_big_blind(BUTTON, "3c 4d", "Kh Qh Jc 8s 2d"),
+            BIG_BLIND,
+        );
+        let table = TableState::new(checked).unwrap();
+        let reads = TableReads::none();
+        assert_eq!(
+            response_to_wager(&table, &reads, Chips(5)),
+            Err(WagerError::NoWager)
+        );
+        assert_eq!(
+            response_to_wager(&three_player_turn(), &reads, Chips(5)),
+            Err(WagerError::NotHeadsUp)
+        );
+    }
+
+    #[test]
+    fn exact_wager_uses_the_opponent_profile_for_the_initial_action() {
+        let checked = check(
+            button_against_big_blind(BUTTON, "6c 5c", "Kh 7h 2d 9s Jd"),
+            BIG_BLIND,
+        );
+        let table = TableState::new(checked).unwrap();
+        let query = |stats: PlayerStats| {
+            let mut profiles = vec![None; 6];
+            profiles[BIG_BLIND as usize] =
+                Some(PlayerProfile::estimate(&stats, Population::PlayMoney));
+            response_to_wager(&table, &TableReads::from_profiles(profiles), Chips(60))
+        };
+        assert!(matches!(
+            query(nit()).unwrap().after,
+            Recommendation::BetTo { .. }
+        ));
+        assert_eq!(query(calling_station()), Err(WagerError::NoWager));
+    }
+
+    #[test]
     fn flop_plan_matches_the_raise_after_replaying_the_bet() {
         let setup = heads_up_flop("7d 4d", "7c As 4c");
         let plan = advice(setup.clone());
@@ -1645,6 +1780,14 @@ mod tests {
             .find(|reply| reply.total == Chips(396))
             .unwrap();
         assert_eq!(reply.response, PlannedResponse::ReRaise);
+        let table = TableState::new(facing.clone()).unwrap();
+        let reply = response_to_wager(&table, &TableReads::none(), Chips(396)).unwrap();
+        assert_eq!(reply.after, before.recommendation);
+        assert_eq!(reply.response, PlannedResponse::ReRaise);
+        assert_eq!(
+            reply.recommendation,
+            Recommendation::AllIn { total: Chips(975) }
+        );
         let replay = raise(raise(facing, 1, 99), BUTTON, 396);
         assert_eq!(
             advice(replay).recommendation,
@@ -1656,6 +1799,9 @@ mod tests {
     fn check_plan_caps_bets_at_the_opponents_short_all_in() {
         let mut setup = button_against_big_blind(BIG_BLIND, "3c 4d", "Kh Qh Jc");
         setup.seats[BUTTON as usize].stack = Chips(1);
+        let table = TableState::new(setup.clone()).unwrap();
+        let reply = response_to_wager(&table, &TableReads::none(), Chips(1)).unwrap();
+        assert_eq!(reply.recommendation, Recommendation::Fold);
         let before = advice(setup.clone());
         assert_eq!(before.recommendation, Recommendation::Check);
         let responses = before.response_plan.unwrap().responses;

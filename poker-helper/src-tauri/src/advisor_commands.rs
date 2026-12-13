@@ -1,6 +1,7 @@
+use poker_agent::advisor::WagerResponse;
 use poker_agent::opponent::{OpponentBook, Population};
 use poker_agent::session::{AdvisorSession, TableUpdate};
-use poker_agent::table::TableSnapshot;
+use poker_agent::table::{Chips, TableSnapshot};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -101,6 +102,17 @@ pub async fn observe_table(
 }
 
 #[tauri::command]
+pub async fn response_to_wager(
+    opponent_total: Chips,
+    state: State<'_, AdvisorState>,
+) -> Result<WagerResponse, String> {
+    state
+        .session()?
+        .response_to_wager(opponent_total)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn opponent_population(state: State<'_, AdvisorState>) -> Result<Population, String> {
     Ok(state.session()?.book().population())
 }
@@ -134,6 +146,63 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("poker-helper-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    fn heads_up_observation() -> serde_json::Value {
+        use serde_json::json;
+
+        json!({"snapshot": {
+            "version": 2, "button_seat": 0, "hero_seat": 1,
+            "blinds": {"small": 1, "big": 2},
+            "seats": [
+                {"stack": 195, "committed_this_street": 0, "status": "active"},
+                {"stack": 195, "committed_this_street": 0, "status": "active"}
+            ],
+            "hero_cards": ["7c", "7s"], "board": ["7h", "7d", "2s", "9c"], "pot": 10
+        }})
+    }
+
+    fn command_payload(command: &str, inner: serde_json::Value) -> tauri::InvokePayload {
+        use tauri::api::ipc::CallbackFn;
+
+        tauri::InvokePayload {
+            cmd: command.into(),
+            tauri_module: None,
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            inner,
+            invoke_key: Some(tauri::test::INVOKE_KEY.into()),
+        }
+    }
+
+    #[test]
+    fn exact_wager_command_uses_the_observed_table() {
+        use serde_json::{json, Value};
+        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets};
+        use tauri::Manager;
+
+        let app = mock_builder()
+            .manage(AdvisorState::load(None))
+            .invoke_handler(tauri::generate_handler![observe_table, response_to_wager])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = app.get_window("main").unwrap();
+        let query = || {
+            let payload = command_payload("response_to_wager", json!({"opponentTotal": 194}));
+            get_ipc_response::<Value>(&window, payload)
+        };
+        assert!(query().is_err());
+        let observation = command_payload("observe_table", heads_up_observation());
+        let update = get_ipc_response::<Value>(&window, observation).unwrap();
+        assert_eq!(
+            query().unwrap(),
+            json!({
+                "after": update["advice"]["recommendation"],
+                "opponent_total": 194,
+                "response": "re_raise",
+                "recommendation": {"kind": "all_in", "total": 195}
+            })
+        );
     }
 
     #[test]

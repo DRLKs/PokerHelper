@@ -8,6 +8,9 @@ use serde::Serialize;
 use std::fmt;
 
 pub mod report;
+mod wager;
+
+pub use wager::{response_to_wager, WagerError, WagerResponse};
 
 pub use report::{
     ActionValue, Confidence, ConfidenceIssue, ConfidenceLevel, PlannedBet, ResponsePlan,
