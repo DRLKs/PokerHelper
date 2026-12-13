@@ -839,6 +839,16 @@ We ran the updated advisor on two new seeds. Every planned response matched the 
 
 Among the 11,216 flop and turn replies where the hero faced a raise and could legally raise again, agreement rose from 85.73% to 91.29%. The updated plan caught 912 raises it previously missed. It also suggested 288 more raises where the engine would call. Across the two final runs that left 624 fewer disagreements.
 
-#### Remaining disagreements
+#### Why the advisor planned folds that the engine called
 
-The largest remaining error was a planned fold followed by an engine call (1,563 replies). A follow-up can separate calls justified by implied odds from calls where the opponent’s action changed the range estimate. Start with the same replay method and keep the live decision engine fixed.
+At `b3eef0c`, every one of the **1,563 planned folds followed by a call** came from implied odds. The planner compared realized equity with the immediate price. When the call would otherwise lose chips, the engine also checked whether a draw could earn enough on a later street.
+
+We replayed seeds 20 and 21 and matched all 40,865 replies to the saved records. For each disagreement, the engine took the `ImpliedOddsCall` branch. The estimated opponent range, equity, realization factor and pot before the call all matched the plan. No disagreement in this group came from a changed range.
+
+| Format | Flop after check | Turn after check | Flop after bet | Turn after bet | Total |
+|---|---:|---:|---:|---:|---:|
+| Heads-up, seed 20 | 152 | 373 | 8 | 3 | 536 |
+| Six-max, two left, seed 21 | 269 | 732 | 18 | 8 | 1,027 |
+| Both | 421 | 1,105 | 26 | 11 | 1,563 |
+
+These replies came from 838 plans. Several sizes in the same plan could disagree. All calls left chips behind, had at least four outs and required at most 25% of the remaining effective stack in future winnings. There were no river cases.
