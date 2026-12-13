@@ -795,7 +795,7 @@ The old engine estimates equity with fresh random samples on each run. Its only 
 
 ### Seventh tuning pass on planned re-raises
 
-The [postflop advisor](../poker-helper/src-tauri/crates/poker_agent/src/postflop/decision.rs) now plans a re-raise at **50% realized equity** when one opponent raises the hero’s flop or turn bet or raise and both players have chips left. The threshold stays at 60% after a check, on the river and in multiway pots. If the only opponent raises all-in for less than the hero’s stack, the plan now offers a call or fold. The hero cannot raise again.
+This pass set the [postflop advisor](../poker-helper/src-tauri/crates/poker_agent/src/postflop/decision.rs) to re-raise at **50% realized equity** when one opponent raised the hero’s flop or turn bet or raise and both players had chips left. The threshold stayed at 60% after a check, on the river and in multiway pots. If the only opponent raised all-in for less than the hero’s stack, the plan offered a call or fold. The [ninth pass](#ninth-pass-on-two-player-response-plans) replaced the thresholds for two-player decisions.
 
 This changes the response plan and its three-times-raise summary. The engine still evaluates the current action independently. Bet sizes and all-in thresholds stay fixed. The [simulator’s engine bots](../poker-helper/src-tauri/crates/poker_sim/src/bots.rs) skip response plans, so a win-rate comparison cannot measure this change.
 
@@ -897,4 +897,23 @@ In 210 plans the engine raised against some sizes and declined to raise against 
 
 For example, on seed 22, deal index 235, seat 1 bet 50 on the flop. At 51.63% realized equity the plan would re-raise against 125, 150 and 200. Against 125 the engine raised to 375, worth 6.63 chips more than calling. Against 150 or 200 the threefold raise exceeded 40% of the 975-chip starting stack and became an all-in. Calling was worth 18.07 and 6.70 chips more, respectively.
 
-The next test should compare raise and call values for each planned size with one opponent left. Keep the 257 all-in summary exceptions separate. In those cases the opponent had already gone all-in and raising was unavailable.
+The 257 all-in summary exceptions were separate. In those cases the opponent had already gone all-in and raising was unavailable.
+
+### Ninth pass on two-player response plans
+
+We kept the change. With one opponent left, the advisor now compares expected values for each legal bet or raise in the plan. It corrected all 999 disagreements on seeds 22 and 23 and every disagreement on two fresh seeds.
+
+The advisor copies the table after the recommended action, checks the opponent’s legal limits and applies each planned size separately. It reuses the equity calculated for the opponent’s betting or raising range and the cached showdown results for individual hands. The same decision code used in live play then compares the available raises with calling or folding, including the 1% margin and implied odds. With multiple opponents the plan still requires 60% realized equity to re-raise.
+
+#### Fresh replay against regulars
+
+We compared the advisor with `db97bca` on new decks using the same blinds, 100 big blind starting stacks, seat rotations and 12 shards. For each legal size a temporary simulator build replayed the actions independently and called `recommend_with_seed` without reads. The margins show 1.96 times the paired standard error grouped by deck.
+
+| Format | Seed | Decks | Legal replies | Before | After | Change in points | Corrected replies |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Heads-up | 24 | 4,000 | 12,087 | 97.64% | 100% | +2.36 ± 0.45 | 285 |
+| Six-max, two left | 25 | 10,000 | 30,335 | 97.37% | 100% | +2.63 ± 0.31 | 797 |
+
+Agreement rose from 41,340 of 42,422 replies (97.45%) to 42,422 of 42,422. In 482 plans the advisor corrected 752 calls and seven folds to raises, and 323 raises to calls. No correct reply changed. The legal sizes and replayed actions matched across versions. All 478,034 live actions and amounts in 68,000 hands matched as well. This measures agreement on the sampled decisions. It gives no evidence of a change in win rate.
+
+All 9,436 fold limits and summary texts matched exactly. The summary describes the price of calling and can disagree with an individual response. On these fresh decks 247 all-in calls already exceeded the displayed limit. Seven corrected turn responses also recommend a raise above it. For those sizes the individual response matches the engine.

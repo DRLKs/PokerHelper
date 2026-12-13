@@ -7,8 +7,8 @@ use serde::Serialize;
 /// raise, prepared before they act.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ResponsePlan {
-    /// The largest bet or raise, as the opponent's total on the street, that
-    /// the hero can still call; anything above it is a fold.
+    /// The summary's call limit in chips committed by the opponent this street.
+    /// A specific response can still recommend a raise or an all-in call above it.
     pub fold_above: CallLimit,
     /// The response to each typical size, smallest first.
     pub responses: Vec<PlannedBet>,

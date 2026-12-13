@@ -1,9 +1,9 @@
 use crate::core::card::Card;
 use crate::evaluator::fast_eval::{card_bit, CardMask};
-use crate::table::action::{RecordedAction, Street};
+use crate::table::action::{PlayerAction, RecordedAction, Street};
 use crate::table::chips::Chips;
 use crate::table::position::{Position, MAX_PLAYERS, MIN_PLAYERS};
-use crate::table::seat::{Seat, SeatIndex};
+use crate::table::seat::{Seat, SeatIndex, SeatStatus};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -117,6 +117,29 @@ impl TableState {
     pub fn with_history(mut self, history: Vec<RecordedAction>) -> TableState {
         self.history = history;
         self
+    }
+
+    pub(crate) fn after_check_or_wager(&self, seat: SeatIndex, total: Chips) -> Self {
+        let action = if total == Chips::ZERO {
+            PlayerAction::Check
+        } else if self.current_bet() == Chips::ZERO {
+            PlayerAction::Bet { to: total }
+        } else {
+            PlayerAction::Raise { to: total }
+        };
+        let mut next = self.clone();
+        let player = &mut next.seats[seat.index()];
+        player.stack = player.stack_at_street_start() - total;
+        player.committed_this_street = total;
+        if player.stack == Chips::ZERO {
+            player.status = SeatStatus::AllIn;
+        }
+        next.history.push(RecordedAction {
+            seat,
+            street: self.street,
+            action,
+        });
+        next
     }
 
     pub fn seats(&self) -> &[Seat] {

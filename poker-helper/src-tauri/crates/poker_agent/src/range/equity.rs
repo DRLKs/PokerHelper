@@ -256,6 +256,7 @@ impl Runout {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct HeadsUpEquity {
     shares: Vec<(Combo, f64)>,
 }
