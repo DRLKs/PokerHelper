@@ -984,3 +984,70 @@ All five folds at the limit came on the river. Calling and folding were both wor
 On seed 29, deal 264, seat 1 checked the flop. The summary said to fold above 137 chips. The engine called 110, raised all-in to 970 against 136, 137 and 138, and folded against 587. On seed 28, deal 243, seat 0 faced a river raise. The summary said to call any raise. In separate replays, the engine called raises to 531 and 949 but went all-in to 950 against a raise to 601.
 
 The next question is how to show when a raise can beat the usual call or fold. Moving the call limit alone would leave the call-versus-raise disagreements unresolved.
+
+### Twelfth pass on evaluating an unlisted amount
+
+When the opponent’s wager is known, evaluate that amount directly. On seeds 30 and 31, the planner’s exact calculation matched the engine on all 114,597 distinct unlisted wagers. Copying a nearby answer sometimes missed a raise even when the sizes differed by just one chip. This study changed neither advice nor live play.
+
+#### Methods and controls
+
+We repeated the [unlisted wager replay](#eleventh-pass-on-unlisted-bets-and-raises) in a temporary build of `e83ceee` against regulars. Seed 30 covered 4,000 heads-up decks and seed 31 covered 10,000 six-max decks with two players left in each sampled decision. A separate control run matched all 475,753 live actions and amounts, 9,160 summaries and every listed response.
+
+Each method predicted fold, call or raise before the simulator applied the hypothetical wager to a copy of the hand. The reference was the action from `recommend_with_seed` on that new table. We scored the action category only. The planner and reference share the engine’s decision logic, so a match establishes consistency for that wager. It does not establish optimal play or a higher win rate.
+
+- **Nearest** copies the response at the closest listed chip total. Ties go to the smaller total.
+- **Nearest with limit** keeps a nearby raise. Otherwise it folds above the numeric limit and calls at other prices. We also tested this price rule alone, with no raises, as a comparison.
+- **Extra sizes** divide the legal range into 4, 8 or 16 equal intervals. We rounded the midpoints to whole chips with ties up, skipped duplicates and used the planner to add the new responses to the lookup table.
+- **Exact** uses the requested total in `heads_up_response` with the opponent’s narrowed range, equity and cached showdown results. It checks the hero’s legal options after that wager.
+
+#### Agreement with the replay
+
+The range sample includes 27,192 heads-up sizes and 73,568 six-max sizes. The boundary sample checks the finite limit and its one-chip neighbors wherever legal and unlisted. It shares 561 wagers with the range sample. Each size counts once per sample, regardless of how often an opponent would choose it.
+
+| Method | Heads-up | Six-max | All 100,760 range samples | 14,398 boundary checks |
+|---|---:|---:|---:|---:|
+| Price alone | 83.65% | 81.45% | 82.05% | 94.68% |
+| Nearest | 86.42% | 87.29% | 87.06% | 47.80% |
+| Nearest with limit | 92.55% | 92.77% | 92.71% | 96.21% |
+| Nearest, 4 extra | 96.58% | 95.99% | 96.15% | 50.25% |
+| Nearest with limit, 4 extra | 98.66% | 98.42% | 98.49% | 99.19% |
+| Nearest, 8 extra | 96.64% | 96.19% | 96.31% | 50.62% |
+| Nearest with limit, 8 extra | 98.85% | 98.51% | 98.60% | 99.65% |
+| Nearest, 16 extra | 97.32% | 96.93% | 97.03% | 50.86% |
+| Nearest with limit, 16 extra | 98.98% | 98.65% | 98.74% | 99.71% |
+| Exact | 100% | 100% | 100% | 100% |
+
+With 16 extra sizes, keeping the call limit cut errors about whether to fold from 1,736 to 251 across the range and from 7,049 to 21 near the limit. Across all three actions, the 1,268 range errors consisted of 1,163 missed raises and 105 raises where the engine called or folded. Only 29 of the 100,760 requested totals coincided with an extra midpoint. Excluding them left agreement at 98.74%.
+
+#### Runtime
+
+We measured release builds on a Ryzen 5 5500U with six simulator threads and 12 shards. The following times assume the planner already has the table after the hero’s action and the range and equity calculations. Extra preparation includes evaluating and sorting the additional sizes once per plan. For lookups, we timed 64 passes over each plan’s queries and took the median per-query average across plans. We timed each exact evaluation individually. Timings exclude logging, UI and communication with Tauri.
+
+| Method | Median extra preparation per plan | Median time per query |
+|---|---:|---:|
+| Nearest | None | 5.4 ns |
+| Nearest with limit | None | 6.2 ns |
+| Nearest with limit, 4 extra | 144 µs | 9.4 ns |
+| Nearest with limit, 8 extra | 278 µs | 12.1 ns |
+| Nearest with limit, 16 extra | 552 µs | 18.1 ns |
+| Exact with cached calculations | None | 28.5 µs |
+
+The 95th percentile for a cached exact evaluation was 134 µs. The combined time to rebuild the planning context and evaluate the first query was 1.49 ms at the median and 12.06 ms at the 95th percentile. The current advisor returns a plan without retaining this context for later queries. For a single known wager, the cached calculation cost less than preparing even four extra sizes. Repeated lookups after preparation were faster.
+
+#### Fresh check one chip below all-in
+
+In the first two runs, 1,068 of the 1,268 errors with 16 extra sizes and the call limit came exactly one chip below all-in. On seed 30, deal 16, seat 1 bet 38 on the flop. Facing a raise to 974, the engine raised to 975. Facing 975, it could only call or fold. The nearest size was 975, so the approximation copied the call.
+
+We tested one additional size, the opponent’s maximum minus one chip, on new decks with the same settings. Seed 32 covered 4,000 heads-up decks and seed 33 covered 10,000 six-max decks. All approximations below kept the call limit. Every plan included the new size in its range sample, so we separated direct hits from changes at the other ten sizes.
+
+| Extra midpoints | Errors before, out of 103,224 | Errors with the new size | Agreement with the new size | Other sizes corrected | Other sizes made worse |
+|---|---:|---:|---:|---:|---:|
+| 0 | 7,607 | 3,199 | 96.90% | 3,324 | 11 |
+| 4 | 1,557 | 462 | 99.55% | 0 | 0 |
+| 16 | 1,316 | 221 | 99.79% | 0 | 0 |
+
+All three methods corrected the same 1,095 predictions at one chip below all-in. With four or 16 midpoints, every gain came from testing that amount directly. At the other 93,840 sizes, agreement with 16 midpoints stayed at 99.76%. The sample includes one near-all-in wager per plan, so its contribution to the overall rate depends on that sampling choice.
+
+The 16 midpoints plus the near-all-in size took a median of 573 µs to prepare and 19 ns per lookup. This method missed 14 of 14,378 boundary checks. Exact evaluation matched all 117,008 distinct wagers on these two seeds, including the 594 that appeared in both samples. Its median was 29.3 µs with cached calculations and 1.85 ms including setup for the first query. All 477,344 live actions and 9,384 summaries matched the control run.
+
+Across all four seeds the exact calculation matched the engine in all 231,605 replays. For a known wager, the next implementation to test is an exact query on demand. A saved response table makes sense when the same plan must answer many queries and occasional errors are acceptable.
