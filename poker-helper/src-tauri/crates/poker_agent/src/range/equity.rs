@@ -1,7 +1,7 @@
 use crate::core::card::Card;
 use crate::evaluator::fast_eval::{card_bit, evaluate, CardMask};
 use crate::math::Probability;
-use crate::range::combo::{CardIndex, DECK_SIZE};
+use crate::range::combo::{CardIndex, Combo, DECK_SIZE};
 use crate::range::hand_range::Range;
 use crate::table::position::MAX_PLAYERS;
 use rand::rngs::SmallRng;
@@ -119,6 +119,12 @@ pub fn equity_vs_ranges_with_seed(
 
     let hero_mask = mask_of(&hero, 0)?;
     let board_mask = mask_of(board, hero_mask)?;
+    if let [opponent] = opponents {
+        if board.len() >= 3 {
+            return HeadsUpEquity::new(hero_mask, board_mask, opponent).within(opponent);
+        }
+    }
+
     let dead_cards = hero_mask | board_mask;
     let mut live_ranges = Vec::with_capacity(opponents.len());
     for (opponent, range) in opponents.iter().enumerate() {
@@ -134,10 +140,7 @@ pub fn equity_vs_ranges_with_seed(
         board_mask,
         board_missing: FULL_BOARD - board.len(),
     };
-    let equity = match live_ranges.as_slice() {
-        [single_opponent] if board.len() >= 3 => deal.exact_heads_up(single_opponent),
-        _ => deal.simulate(&live_ranges, iterations, seed)?,
-    };
+    let equity = deal.simulate(&live_ranges, iterations, seed)?;
     Ok(Probability::saturating(equity))
 }
 
@@ -190,29 +193,23 @@ fn mask_of(cards: &[Card], already_used: CardMask) -> Result<CardMask, EquityErr
 /// weights for sampling.
 struct LiveCombos {
     masks: Vec<CardMask>,
-    weights: Vec<f64>,
     cumulative_weights: Vec<f64>,
     total_weight: f64,
 }
 
 impl LiveCombos {
     fn new(range: &Range, dead_cards: CardMask) -> LiveCombos {
-        let (masks, weights): (Vec<CardMask>, Vec<f64>) = range
+        let mut total_weight = 0.0;
+        let (masks, cumulative_weights) = range
             .weighted_combos()
             .filter(|(combo, _)| combo.mask() & dead_cards == 0)
-            .map(|(combo, weight)| (combo.mask(), weight as f64))
-            .unzip();
-        let cumulative_weights: Vec<f64> = weights
-            .iter()
-            .scan(0.0, |running, &weight| {
-                *running += weight;
-                Some(*running)
+            .map(|(combo, weight)| {
+                total_weight += f64::from(weight);
+                (combo.mask(), total_weight)
             })
-            .collect();
-        let total_weight = cumulative_weights.last().copied().unwrap_or(0.0);
+            .unzip();
         LiveCombos {
             masks,
-            weights,
             cumulative_weights,
             total_weight,
         }
@@ -227,6 +224,83 @@ impl LiveCombos {
     }
 }
 
+struct Runout {
+    board: CardMask,
+    hero_strength: u32,
+}
+
+impl Runout {
+    fn completions(hole: CardMask, board: CardMask) -> Vec<Self> {
+        let known = hole | board;
+        let complete = |remaining| {
+            let board = board | remaining;
+            Self {
+                board,
+                hero_strength: evaluate(board | hole),
+            }
+        };
+        match board.count_ones() {
+            3 => Combo::all()
+                .map(Combo::mask)
+                .filter(|cards| cards & known == 0)
+                .map(complete)
+                .collect(),
+            4 => CardIndex::all()
+                .map(CardIndex::mask)
+                .filter(|card| card & known == 0)
+                .map(complete)
+                .collect(),
+            5 => vec![complete(0)],
+            _ => unreachable!("a postflop board has three to five cards"),
+        }
+    }
+}
+
+pub(crate) struct HeadsUpEquity {
+    shares: Vec<(Combo, f64)>,
+}
+
+impl HeadsUpEquity {
+    pub(crate) fn new(hole: CardMask, board: CardMask, range: &Range) -> Self {
+        let known = hole | board;
+        let mut shares: Vec<_> = range
+            .weighted_combos()
+            .filter(|(combo, _)| combo.mask() & known == 0)
+            .map(|(combo, _)| (combo, 0.0))
+            .collect();
+        let runouts = Runout::completions(hole, board);
+        shares.par_iter_mut().for_each(|(combo, share)| {
+            let opponent = combo.mask();
+            let mut total = 0.0;
+            let mut count = 0u32;
+            for runout in &runouts {
+                if runout.board & opponent == 0 {
+                    total +=
+                        showdown_share(runout.hero_strength, evaluate(runout.board | opponent));
+                    count += 1;
+                }
+            }
+            *share = total / f64::from(count);
+        });
+        Self { shares }
+    }
+
+    /// Exact equity against the original live combos reweighted by `range`.
+    pub(crate) fn within(&self, range: &Range) -> Result<Probability, EquityError> {
+        let mut weighted_share = 0.0;
+        let mut total_weight = 0.0;
+        for &(combo, share) in &self.shares {
+            let weight = f64::from(range.weight(combo));
+            weighted_share += weight * share;
+            total_weight += weight;
+        }
+        if total_weight == 0.0 {
+            return Err(EquityError::EmptyRange { opponent: 0 });
+        }
+        Ok(Probability::saturating(weighted_share / total_weight))
+    }
+}
+
 struct Deal {
     hero_mask: CardMask,
     board_mask: CardMask,
@@ -234,57 +308,6 @@ struct Deal {
 }
 
 impl Deal {
-    /// Enumerates every board completion for every opponent combo.
-    fn exact_heads_up(&self, opponent: &LiveCombos) -> f64 {
-        let deck: Vec<CardMask> = CardIndex::all()
-            .map(CardIndex::mask)
-            .filter(|&card| card & (self.hero_mask | self.board_mask) == 0)
-            .collect();
-        let weighted_share: f64 = opponent
-            .masks
-            .par_iter()
-            .zip(&opponent.weights)
-            .map(|(&opponent_mask, &weight)| {
-                weight * self.average_share_against(opponent_mask, &deck)
-            })
-            .sum();
-        weighted_share / opponent.total_weight
-    }
-
-    fn average_share_against(&self, opponent_mask: CardMask, deck: &[CardMask]) -> f64 {
-        let share = |board: CardMask| {
-            showdown_share(
-                evaluate(board | self.hero_mask),
-                evaluate(board | opponent_mask),
-            )
-        };
-        let live = |card: &&CardMask| **card & opponent_mask == 0;
-        match self.board_missing {
-            0 => share(self.board_mask),
-            1 => {
-                let (total, count) = deck
-                    .iter()
-                    .filter(live)
-                    .fold((0.0, 0u32), |(total, count), &river| {
-                        (total + share(self.board_mask | river), count + 1)
-                    });
-                total / count as f64
-            }
-            _ => {
-                let live_deck: Vec<CardMask> = deck.iter().filter(live).copied().collect();
-                let mut total = 0.0;
-                let mut count = 0u32;
-                for (position, &turn) in live_deck.iter().enumerate() {
-                    for &river in &live_deck[position + 1..] {
-                        total += share(self.board_mask | turn | river);
-                        count += 1;
-                    }
-                }
-                total / count as f64
-            }
-        }
-    }
-
     fn simulate(
         &self,
         opponents: &[LiveCombos],
@@ -450,6 +473,43 @@ mod tests {
             .unwrap();
             assert_close(against_full_range, against_random_hand, 1e-9, board);
         }
+    }
+
+    #[test]
+    fn reweighting_live_combos_matches_a_fresh_equity_calculation() {
+        let hole = hero("Ah Kd");
+        let starting = range("AA, KK, QQ, AK, 98s");
+        let mut narrowed = range("AA, AK, 98s");
+        narrowed.set_weight(Combo::of(hero("Ac As")).unwrap(), 0.25);
+        for board in ["2h 9c Td", "2h 9c Td Ks", "2h 9c Td Ks Qh"] {
+            let board = cards(board);
+            let shares = HeadsUpEquity::new(
+                mask_of(&hole, 0).unwrap(),
+                mask_of(&board, 0).unwrap(),
+                &starting,
+            );
+            for range in [&starting, &narrowed] {
+                assert_eq!(
+                    shares.within(range),
+                    equity_vs_ranges(hole, &board, std::slice::from_ref(range), 1)
+                );
+            }
+            let mut blocked = Range::empty();
+            blocked.set_weight(Combo::of(hero("Ah Ad")).unwrap(), 1.0);
+            assert_eq!(
+                shares.within(&blocked),
+                Err(EquityError::EmptyRange { opponent: 0 })
+            );
+        }
+    }
+
+    #[test]
+    fn river_equity_weights_wins_and_splits_by_combo() {
+        let mut opponent = Range::empty();
+        for (hand, weight) in [("Qc Qs", 1.0), ("As Kc", 0.5), ("9s 9h", 0.5)] {
+            opponent.set_weight(Combo::of(hero(hand)).unwrap(), weight);
+        }
+        assert_eq!(equity("Ah Kd", "Ac 9c 6s 4d 2h", &[opponent], 1), 62.5);
     }
 
     #[test]

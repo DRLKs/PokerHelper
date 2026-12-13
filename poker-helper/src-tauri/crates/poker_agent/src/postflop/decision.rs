@@ -14,6 +14,7 @@ use crate::postflop::texture::BoardTexture;
 use crate::postflop::validated_cards_mask;
 use crate::preflop::Charts;
 use crate::range::combo::DECK_SIZE;
+use crate::range::equity::HeadsUpEquity;
 use crate::range::{equity_vs_ranges_or_wider, MonteCarloSeed, Range};
 use crate::table::{Chips, Seat, SeatIndex, TableState};
 
@@ -32,8 +33,8 @@ const IMPLIED_ODDS_STACK_SHARE: f64 = 0.25;
 const RERAISE_EQUITY: f64 = 0.6;
 
 const DRY_FLOP_BET_SIZES: [f64; 3] = [0.33, 0.5, 0.75];
-const WET_FLOP_BET_SIZES: [f64; 2] = [0.5, 0.75];
-const TURN_BET_SIZES: [f64; 3] = [0.5, 0.75, 1.0];
+const WET_FLOP_BET_SIZES: [f64; 3] = [0.5, 0.75, 1.0];
+const TURN_BET_SIZES: [f64; 4] = [0.33, 0.5, 0.75, 1.0];
 const RIVER_BET_SIZES: [f64; 3] = [0.5, 0.75, 1.25];
 /// Opponent bet sizes, as shares of the pot, that the plan after a check covers.
 const PLANNED_BET_SIZES: [f64; 4] = [0.33, 0.5, 0.75, 1.0];
@@ -93,31 +94,12 @@ pub fn advise(
     seed: MonteCarloSeed,
 ) -> Result<Advice, AdviceError> {
     let spot = Spot::read(table, legal, charts, street, reads, seed)?;
-    let ranges: Vec<Range> = spot
-        .opponents
-        .iter()
-        .map(|opponent| opponent.range.clone())
-        .collect();
-    let equity = spot.equity_against(&ranges)?;
-
-    let passive_lines = spot.passive_lines(equity);
-    let aggressive_lines = spot.aggressive_lines()?;
-    let passive = best_passive_line(&passive_lines);
-    let best_aggressive = aggressive_lines.iter().copied().reduce(|best, candidate| {
-        if candidate.ev > best.ev {
-            candidate
-        } else {
-            best
-        }
-    });
-    let chosen = match best_aggressive {
-        Some(aggressive)
-            if aggressive.ev > passive.ev + SIMPLER_LINE_MARGIN * spot.pot.as_f64() =>
-        {
-            aggressive
-        }
-        _ => spot.implied_odds_call(&passive, equity).unwrap_or(passive),
-    };
+    let Evaluation {
+        chosen,
+        equity,
+        passive_lines,
+        aggressive_lines,
+    } = spot.evaluate()?;
     let response_plan = spot.response_plan(chosen.recommendation)?;
     let if_reraised = match chosen.recommendation {
         Recommendation::BetTo { total } | Recommendation::RaiseTo { total } => response_plan
@@ -138,6 +120,25 @@ pub fn advise(
         ev_by_action: values_best_first(passive_lines.iter().chain(&aggressive_lines), big_blind),
         confidence: Confidence::default(),
     })
+}
+
+pub(crate) fn recommend(
+    table: &TableState,
+    legal: &LegalActions,
+    charts: &Charts,
+    street: PostflopStreet,
+    reads: &TableReads,
+    seed: MonteCarloSeed,
+) -> Result<Recommendation, AdviceError> {
+    let spot = Spot::read(table, legal, charts, street, reads, seed)?;
+    Ok(spot.evaluate()?.chosen.recommendation)
+}
+
+struct Evaluation {
+    chosen: Candidate,
+    equity: Probability,
+    passive_lines: Vec<Candidate>,
+    aggressive_lines: Vec<Candidate>,
 }
 
 /// Checks when it is free; otherwise calls when calling wins chips, and
@@ -229,6 +230,7 @@ struct Spot<'a> {
     dead_cards: CardMask,
     pot: Chips,
     opponents: Vec<Opponent>,
+    heads_up: Option<HeadsUpEquity>,
     reading: HandReading,
     texture: BoardTexture,
     realization: f64,
@@ -249,6 +251,10 @@ impl<'a> Spot<'a> {
         let dead_cards = hole | board;
         let opponent_seats = table.opponents_in_hand(table.hero());
         let ranges = estimate_ranges(table, charts, &opponent_seats, dead_cards, reads)?;
+        let heads_up = match ranges.as_slice() {
+            [range] if !table.board().is_empty() => Some(HeadsUpEquity::new(hole, board, range)),
+            _ => None,
+        };
         let opponents = opponent_seats
             .iter()
             .zip(ranges)
@@ -274,6 +280,7 @@ impl<'a> Spot<'a> {
             dead_cards,
             pot: table.total_pot(),
             opponents,
+            heads_up,
             reading: HandReading::of(hole, board),
             texture: BoardTexture::of(board),
             realization: realization(table, street),
@@ -281,7 +288,44 @@ impl<'a> Spot<'a> {
         })
     }
 
+    fn evaluate(&self) -> Result<Evaluation, AdviceError> {
+        let ranges: Vec<Range> = self
+            .opponents
+            .iter()
+            .map(|opponent| opponent.range.clone())
+            .collect();
+        let equity = self.equity_against(&ranges)?;
+
+        let passive_lines = self.passive_lines(equity);
+        let aggressive_lines = self.aggressive_lines()?;
+        let passive = best_passive_line(&passive_lines);
+        let best_aggressive = aggressive_lines.iter().copied().reduce(|best, candidate| {
+            if candidate.ev > best.ev {
+                candidate
+            } else {
+                best
+            }
+        });
+        let chosen = match best_aggressive {
+            Some(aggressive)
+                if aggressive.ev > passive.ev + SIMPLER_LINE_MARGIN * self.pot.as_f64() =>
+            {
+                aggressive
+            }
+            _ => self.implied_odds_call(&passive, equity).unwrap_or(passive),
+        };
+        Ok(Evaluation {
+            chosen,
+            equity,
+            passive_lines,
+            aggressive_lines,
+        })
+    }
+
     fn equity_against(&self, ranges: &[Range]) -> Result<Probability, AdviceError> {
+        if let (Some(equity), [range]) = (&self.heads_up, ranges) {
+            return Ok(equity.within(range)?);
+        }
         Ok(equity_vs_ranges_or_wider(
             self.table.hero_cards(),
             self.table.board(),
@@ -960,6 +1004,63 @@ mod tests {
             advice.reason
         );
         assert_eq!(advice.response_plan, None);
+    }
+
+    #[test]
+    fn seeded_recommendations_match_full_advice_with_and_without_reads() {
+        use crate::advisor::{advise_with_seed, recommend_with_seed};
+        use crate::range::MonteCarloSeed;
+
+        let mut profiles = vec![None; 6];
+        profiles[BIG_BLIND as usize] = Some(PlayerProfile::estimate(&nit(), Population::PlayMoney));
+        let reads = TableReads::from_profiles(profiles);
+        let seed = MonteCarloSeed::Fixed(7);
+        let spots = [
+            six_max_preflop(UNDER_THE_GUN, "Ah Kd"),
+            check(
+                button_against_big_blind(BUTTON, "Ah Kd", "Kh 7h 2s"),
+                BIG_BLIND,
+            ),
+            bet(
+                button_against_big_blind(BUTTON, "Ah Kd", "Kh 7c 2s 4s"),
+                BIG_BLIND,
+                5,
+            ),
+            button_against_big_blind(BIG_BLIND, "Ah Kd", "Kh 7c 2s 4s 8h"),
+        ];
+        for setup in spots {
+            let table = TableState::new(setup).unwrap();
+            for opponents in [&TableReads::none(), &reads] {
+                let full = advise_with_seed(&table, opponents, seed).unwrap();
+                assert_eq!(
+                    recommend_with_seed(&table, opponents, seed).unwrap(),
+                    full.recommendation
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compares_opening_bets_by_street_and_flop_texture() {
+        use super::{validated_cards_mask, BoardTexture, PostflopStreet};
+
+        let texture = |board: &str| BoardTexture::of(validated_cards_mask(&cards(board)));
+        let dry = texture("Kh 7d 2c");
+        let two_tone = texture("Kh 7h 2c");
+        let connected = texture("9h 8d 7c");
+
+        assert_eq!(PostflopStreet::Flop.bet_sizes(dry), &[0.33, 0.5, 0.75]);
+        for wet in [two_tone, connected] {
+            assert_eq!(PostflopStreet::Flop.bet_sizes(wet), &[0.5, 0.75, 1.0]);
+        }
+        assert_eq!(
+            PostflopStreet::Turn.bet_sizes(texture("Kh 7d 2c 4s")),
+            &[0.33, 0.5, 0.75, 1.0]
+        );
+        assert_eq!(
+            PostflopStreet::River.bet_sizes(texture("Kh 7d 2c 4s 8s")),
+            &[0.5, 0.75, 1.25]
+        );
     }
 
     #[test]

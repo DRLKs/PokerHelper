@@ -141,15 +141,41 @@ pub fn advise_with_seed(
 ) -> Result<Advice, AdviceError> {
     let legal = legal_actions(table, table.hero()).ok_or(AdviceError::HeroCannotAct)?;
     let charts = Charts::embedded()?;
-    let postflop = |street| postflop::advise(table, &legal, charts, street, reads, seed);
-    let mut advice = match table.street() {
-        Street::Preflop => preflop::advise(table, &legal, charts, reads, seed)?,
-        Street::Flop => postflop(PostflopStreet::Flop)?,
-        Street::Turn => postflop(PostflopStreet::Turn)?,
-        Street::River => postflop(PostflopStreet::River)?,
+    let mut advice = match postflop_street(table.street()) {
+        None => preflop::advise(table, &legal, charts, reads, seed)?,
+        Some(street) => postflop::advise(table, &legal, charts, street, reads, seed)?,
     };
     advice.confidence = Confidence::of(table);
     Ok(advice)
+}
+
+/// Returns the same action as [`advise_with_seed`] without evaluating
+/// hypothetical responses to later bets or raises after the flop.
+///
+/// # Errors
+///
+/// Returns an error if the hero cannot act, the charts cannot be loaded,
+/// or equity for the current decision cannot be calculated.
+pub fn recommend_with_seed(
+    table: &TableState,
+    reads: &TableReads,
+    seed: MonteCarloSeed,
+) -> Result<Recommendation, AdviceError> {
+    let legal = legal_actions(table, table.hero()).ok_or(AdviceError::HeroCannotAct)?;
+    let charts = Charts::embedded()?;
+    match postflop_street(table.street()) {
+        None => Ok(preflop::advise(table, &legal, charts, reads, seed)?.recommendation),
+        Some(street) => postflop::decision::recommend(table, &legal, charts, street, reads, seed),
+    }
+}
+
+fn postflop_street(street: Street) -> Option<PostflopStreet> {
+    match street {
+        Street::Preflop => None,
+        Street::Flop => Some(PostflopStreet::Flop),
+        Street::Turn => Some(PostflopStreet::Turn),
+        Street::River => Some(PostflopStreet::River),
+    }
 }
 
 /// What a strategy wants to do, before the table's rules turn it into an

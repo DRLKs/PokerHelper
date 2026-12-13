@@ -331,11 +331,11 @@ Differences from the plan in phases 0 to 3:
 
 Phase 4 (module `postflop`) works as planned, with these choices and gaps:
 
-- Opponent ranges start from the preflop chart that matches each player's last preflop action (opening, calling, 3-betting, limping and so on). After the flop, a call keeps the strongest 55% of the range by made hand, a bet 45% and a raise 25%, plus every combo with 8 or more outs. Checks do not narrow the range. These shares are starting values for phase 7.
+- Opponent ranges start from the preflop chart that matches each player's last preflop action (opening, calling, 3-betting, limping and so on). After the flop, a call keeps the strongest 75% of the range by made hand, a bet 45% and a raise 25%, plus every combo with 8 or more outs. Checks do not narrow the range. The second tuning pass in phase 7 raised the call share from 55% to 75%.
 - When the hero bets or raises, each opponent continues with `1 - r` of its range, where `r` is the equity it needs to call. That is always more than the minimum defence frequency, so pure bluffs never show a profit and only hands with equity or draws bet. This suits the loose players of home and play-money games; balanced bluffing waits for phase 7 tuning.
 - In a multiway pot the hero's equity when called is measured against everyone who could continue, which makes betting less attractive with several players, as the plan intends.
 - Equity realization is 1.0 on the river and when the hero acts last, and 0.85 out of position. The suited and offsuit distinction from section 4 is not applied after the flop.
-- Bet sizes depend on the street and texture: 33%, 50% and 75% of the pot on a dry flop, 50% and 75% on a wet one, up to pot on the turn and 125% on the river. All-in is a candidate only when it is at most 1.5 times the pot (2 times on the river). Facing a bet, the only raise size besides all-in is 3 times the bet.
+- Bet sizes depend on the street and texture: 33%, 50% and 75% of the pot on a dry flop, 50%, 75% and 100% on a wet one, 33%, 50%, 75% and 100% on the turn, and 50%, 75% and 125% on the river. The engine adds an explicit all-in candidate up to 1.5 times the pot (2 times on the river). A bet that commits more than a third of the starting stack for the street also becomes an all-in. Facing a bet, the only raise size besides all-in is 3 times the bet.
 - Range advantage and nut advantage are not computed: the hero's own range is not modelled, so board texture only selects bet sizes.
 - The "fold if they bet more than X" number and the full response plan are left for phase 6. After a bet or raise, `if_reraised` says whether to fold, call or re-raise against a raise to 3 times the size.
 - A postflop decision takes about 2 to 11 ms on a 12-thread desktop.
@@ -373,17 +373,17 @@ The second pull request, for the UI, is done:
 Phase 7 (crate `poker_sim`) has the simulator and the bot pool. Tuning is left for later pull requests, each with numbers from before and after.
 
 - `game::play_hand` plays one hand of No-Limit Hold'em: antes, blinds (the button posts the small blind heads-up), betting rounds checked against `math::legal_actions`, and showdown with side pots. The odd chips of a split go to the first winners clockwise from the button. A bot that picks an illegal action, or a payout that does not add up, ends the match with an error.
-- Bots: `random`, `calling-station`, `nit` (about one hand in eight, bets only two pair or better), `maniac` (raises 70% of hands preflop, bets the pot 70% of the time after the flop), `old-engine` (`make_decision`: all-in above 50% equity against random hands, otherwise check or fold), `engine` (`advise` without reads) and `engine-reads` (learns an `OpponentBook` during the match and calls `advise_with_reads`).
+- Bots: `random`, `calling-station`, `nit` (about one hand in eight, bets only two pair or better), `maniac` (raises 70% of hands preflop, bets the pot 70% of the time after the flop), `old-engine` (`make_decision`: all-in above 50% equity against random hands, otherwise check or fold), `engine` (no reads), `engine-reads` (learns an `OpponentBook` during the match) and `regular` (uses the engine’s preflop charts and fixed postflop rules).
 - A match puts the hero in one seat and copies of one bot in the others, at six-max or heads-up, with 100 big blind stacks reset every hand and no rake. Duplicate dealing plays every deck once per seat with the players rotated, so each player gets every seat's cards. The result is the hero's bb/100 with a 95% confidence interval, using each deck's total over the rotations as one sample.
-- Decks are split into shards, each with its own bots, played in parallel. The same seed and shard count deal the same cards and give the bots the same random choices on any number of threads. The simulator seeds each engine bot's Monte Carlo with a hash of the table it sees, so a match gives the same result on every run and with any number of threads. The app keeps a seed from the system.
-- `cargo run --release -p poker_sim -- --bot all --deals 10000` runs the baseline below in about 10 minutes on a 12-thread desktop; `--help` lists the options. `--threads` defaults to half the CPU cores and also limits the engine's own simulations. `cargo test -p poker_sim` runs short seeded matches and checks the rules and chip conservation, and CI runs it.
+- Decks are split into shards, each with its own bots, played in parallel. The same seed and shard count reproduce the deals and the random and maniac bots’ choices on any number of threads. The simulator seeds the Monte Carlo estimates for `engine` and `engine-reads` with a hash of the table. The legacy `old-engine` uses fresh randomness for its equity estimates. The app keeps a seed from the system.
+- `cargo run --release -p poker_sim -- --bot all --deals 10000` runs the full pool with the current settings; `--help` lists the options. `--threads` defaults to half the CPU cores and also limits the engine's own simulations. `cargo test -p poker_sim` runs short seeded matches and checks the rules and chip conservation, and CI runs it.
 
 The simulator found two bugs in `poker_agent`, both fixed in the same pull request:
 
 - In multiway pots the estimated ranges can be impossible to deal together, for example two callers of a 3-bet that both hold only queens while the hero holds a queen. The advice then failed with "the opponent ranges cannot be dealt together". `range::equity_vs_ranges_or_wider` now retries with a weight of 0.001 on every combo, and the preflop and postflop engines use it.
 - `preflop_strength_order` computed its ranking with rayon inside a `LazyLock`. When the first call came from outside the rayon pool while every worker waited for the ranking, the program deadlocked. The ranking is now computed on the calling thread, with the same seeds and result.
 
-Baseline, engine as hero at six-max with seed 1 and 10,000 deals per bot (60,000 hands each):
+Baseline before the second tuning pass, engine as hero at six-max with seed 1 and 10,000 deals per bot (60,000 hands each):
 
 | Opponent | Hands | bb/100 (95% CI) |
 |---|---|---|
@@ -391,6 +391,7 @@ Baseline, engine as hero at six-max with seed 1 and 10,000 deals per bot (60,000
 | calling station | 60,000 | +1807.5 ± 69.5 |
 | nit | 60,000 | +29.9 ± 5.6 |
 | maniac | 60,000 | +237.6 ± 38.1 |
+| regular | 60,000 | +27.7 ± 5.0 |
 | old engine | 60,000 | +47.1 ± 20.2 |
 | engine | 60,000 | 0.0 ± 0.0 |
 | engine with reads | 60,000 | -13.5 ± 3.4 |
@@ -399,7 +400,7 @@ The engine beats every exploitable bot and the old engine, with intervals clear 
 
 The first tuning pass swept the phase 4 starting values one at a time against the random bot, the nit, the maniac and the old engine, at 10,000 deals with seed 1. The goal was to keep every matchup clearly positive and then raise the average. The values tried:
 
-| Value | Current | Tried |
+| Value | First baseline | Tried |
 |---|---|---|
 | Share of the range kept on a call | 0.55 | 0.35, 0.45, 0.65, 0.75 |
 | Share kept on a bet | 0.45 | 0.25, 0.35, 0.55, 0.65 |
@@ -407,11 +408,202 @@ The first tuning pass swept the phase 4 starting values one at a time against th
 | Realization out of position | 0.85 | 0.70, 0.78, 0.92, 1.00 |
 | Blend from calling by price (1) to minimum defence frequency (0) when the hero bets | 1.0 | 0.0, 0.25, 0.5, 0.75 |
 
-No value beat the current one, so all of them stay:
+The first pass kept all five original settings.
 
 - Against the nit every value landed between +26.7 and +32.0 bb/100, inside the ±5.6 interval of the baseline. Against the old engine all stayed between +46.5 and +53.2, and against the maniac between +236.2 and +239.3, because those hands are settled preflop or all-in where these values do not apply.
 - Against the random bot results moved between +180 and +237 with no trend across the values of a knob, which is the noise of one changed decision changing every later hand.
 - Moving away from calling by price towards minimum defence frequency only lowered results, down to +122.9 average at 0.0 against +131.7.
 - Keeping 45% of the range on a raise instead of 25% gained about 20 bb/100 against the random bot on seed 1 and again on seed 2, and nothing elsewhere. The random bot raises with any hand, so this only rewards treating raises as weak, which is wrong against people.
 
-These values only matter against opponents who play sensible postflop ranges, and the bot pool has none: its bots either ignore the board or decide preflop. Tuning them needs a bot that plays like a regular, with ranges that narrow on each street, before another sweep is worth running. Bet sizes, all-in thresholds, the implied odds share and the re-raise threshold were not swept.
+The four opponents in the sweep either ignore the board or settle most hands preflop. The second pass used the regular to test these settings after the flop. The third pass tested flop and turn bet sizes.
+
+### Regular opponent
+
+The regular uses the same position charts and preflop decisions as the engine without reads. After the flop it compares its current hand with every possible opposing hand that uses only unseen cards. A win scores one point and a tie scores half. The average gives a percentile on the current board. With several opponents the bot raises that fraction to the number of opponents, an approximation that treats their hands as independent.
+
+The bot uses these minimum scores for each action. They are hand-picked for the simulator.
+
+| Street | Call a half-pot bet | Bet two thirds of the pot | Raise to three times the bet |
+|---|---|---|---|
+| Flop | 40% | 65% | 90% |
+| Turn | 52% | 75% | 95% |
+| River | 62% | 83% | 98% |
+
+A half-pot bet costs 25% of the final pot to call. The call threshold moves by the difference between the actual price and 25%, up to the raise threshold. Facing a raise after committing chips, the bot starts from the bet column and can only call or fold. It always continues when no hand can beat it on the river.
+
+With one opponent, the regular also bets a draw with at least eight outs to a straight or better. It can call with a draw if the chance of hitting on the next card covers the price. These rules ignore future bets and assume all completing cards are good.
+
+Before the second tuning pass, the engine won **27.7 bb/100** against five regulars (95% confidence interval from 22.7 to 32.7 bb/100). This baseline covers 10,000 decks and six rotations per deck. The regular did not take part in the earlier sweep.
+
+Run this matchup from the repository root. The command uses the current settings.
+
+```bash
+cd poker-helper/src-tauri
+cargo run --release -p poker_sim -- --hero engine --bot regular --format six-max --deals 10000 --seed 1 --shards 12
+```
+
+### Second tuning pass against the regular
+
+After an opponent calls postflop, the engine ranks the hands in that opponent’s range by current strength and keeps the top 75%, up from 55%. It still keeps strong draws and adjusts the range for opponent reads. This setting estimates what the caller holds. It does not set how often the engine calls.
+
+The sweep varied one setting at a time against five regulars. Each run used seed 1, 12 shards and the same 10,000 decks (60,000 hands). The baseline was +27.70 ± 4.98 bb/100. For each deck we summed the hero’s winnings over all six rotations, then subtracted the baseline payout for that deck. The change column shows the mean of those differences in bb/100. Each margin is 1.96 times the standard error across decks.
+
+The first three settings give the share of hands kept by current strength after an action. Out of position measures how much equity the hero expects to realize. For bets and raises, the last setting weights calling by price. The remaining weight goes to minimum defence frequency, calculated from the pot before the hero acts and the chips the hero adds.
+
+| Setting | bb/100 | Change in bb/100 | Decks with different payouts |
+|---|---:|---:|---:|
+| After a call (0.35) | +21.84 ± 4.83 | -5.86 ± 2.09 | 214 |
+| After a call (0.45) | +24.59 ± 4.95 | -3.11 ± 1.38 | 149 |
+| After a call (0.65) | +29.03 ± 5.10 | +1.33 ± 1.45 | 142 |
+| After a call (0.75) | +30.39 ± 5.10 | +2.69 ± 1.78 | 209 |
+| After a bet (0.25) | +23.58 ± 4.80 | -4.12 ± 2.41 | 408 |
+| After a bet (0.35) | +24.72 ± 4.84 | -2.98 ± 1.95 | 249 |
+| After a bet (0.55) | +29.04 ± 5.03 | +1.34 ± 2.06 | 338 |
+| After a bet (0.65) | +28.44 ± 5.03 | +0.74 ± 2.76 | 675 |
+| After a raise (0.10) | +27.22 ± 4.92 | -0.48 ± 1.95 | 84 |
+| After a raise (0.18) | +27.78 ± 4.97 | +0.08 ± 1.40 | 45 |
+| After a raise (0.35) | +28.06 ± 4.94 | +0.36 ± 1.28 | 56 |
+| After a raise (0.45) | +26.86 ± 4.98 | -0.84 ± 1.91 | 103 |
+| Out of position (0.70) | +24.88 ± 4.95 | -2.82 ± 1.74 | 574 |
+| Out of position (0.78) | +27.20 ± 4.96 | -0.50 ± 1.07 | 314 |
+| Out of position (0.92) | +28.16 ± 4.96 | +0.47 ± 1.07 | 274 |
+| Out of position (1.00) | +27.69 ± 4.93 | 0.00 ± 1.38 | 514 |
+| Weight on calling by price (0.00) | +4.04 ± 6.05 | -23.66 ± 5.65 | 1,543 |
+| Weight on calling by price (0.25) | +20.18 ± 5.33 | -7.52 ± 3.41 | 884 |
+| Weight on calling by price (0.50) | +24.76 ± 5.00 | -2.94 ± 2.17 | 498 |
+| Weight on calling by price (0.75) | +26.47 ± 4.92 | -1.23 ± 1.63 | 236 |
+
+The 20 intervals above are individual comparisons. We used seed 1 to select the best result and two fresh seeds to estimate its gain. Each seed used 10,000 decks per setting.
+
+| Seed | Original 55% | Selected 75% | Change in bb/100 |
+|---|---:|---:|---:|
+| 2 | +22.90 ± 4.57 | +26.50 ± 4.72 | +3.60 ± 1.74 |
+| 3 | +26.80 ± 4.86 | +30.36 ± 5.01 | +3.55 ± 1.72 |
+| Both | +24.85 ± 3.34 | +28.43 ± 3.44 | +3.58 ± 1.22 |
+
+#### Regression checks
+
+The comparison build changed only the hero’s call setting and recorded each deck’s net payout. All opponents kept their original settings, including the 55% share for both engine bots. A mirror match in the standard simulator uses the same setting on both sides. The standard simulator reproduced the selected result against the regular at +30.4 ± 5.1 bb/100.
+
+The first check used seed 1 and 2,000 decks against each of the seven other bots. We extended five matchups to 10,000 decks. The table uses the longer runs where available. Each win rate is in bb/100.
+
+| Opponent | Hands per setting | Original 55% | Selected 75% | Change (95% interval) |
+|---|---:|---:|---:|---:|
+| regular | 60,000 | +27.70 | +30.39 | +2.69 ± 1.78 |
+| nit | 60,000 | +29.90 | +32.02 | +2.12 ± 1.64 |
+| maniac | 60,000 | +237.57 | +237.49 | -0.08 ± 2.95 |
+| random | 60,000 | +209.21 | +200.74 | -8.47 ± 26.12 |
+| old-engine | 60,000 | +48.97 | +43.00 | -5.97 ± 6.30 |
+| engine | 60,000 | +0.00 | -0.35 | -0.35 ± 0.75 |
+| calling-station | 12,000 | +2010.84 | +2115.49 | +104.65 ± 47.05 |
+| engine-reads | 12,000 | -1.37 | -2.54 | -1.18 ± 3.51 |
+
+The random bot and maniac carry their random sequences across hands, and the engine with reads updates its profiles. For these three opponents the margins use the variation across the 12 independent shard means (Student’s t with 11 degrees of freedom). The other margins use per-deck differences.
+
+Against the old engine, the difference reversed on seed 2 (+9.05 ± 5.75 bb/100 over another 60,000 hands per setting). Across both seeds it was +1.54 ± 4.27 bb/100. The legacy bot draws fresh Monte Carlo samples even when the decks match.
+
+We kept the 75% call share because it improved both fresh runs against the regular and showed no consistent loss in the other matchups. The shorter runs against the calling station and the engine with reads cover only 2,000 decks each. These results describe the simulator’s bot pool. They do not establish an optimal setting against human players.
+
+### Tuning decisions and next steps
+
+The second pass changed one of the five settings. The third pass kept all five fixed.
+
+| Setting | Decision | Evidence against the regular |
+|---|---|---|
+| Range kept after a call | Raise from 55% to 75% | The gain on seeds 2 and 3 was +3.58 ± 1.22 bb/100 across 120,000 hands per setting. We tested no value above 75%. |
+| Range kept after a bet | Keep 45% | Tighter ranges lost ground. Both wider ranges had intervals that included zero change. |
+| Range kept after a raise | Keep 25% | Every estimate moved by less than 1 bb/100, with margins larger than the changes. |
+| Equity realized out of position | Keep 85% | Dropping to 70% cost 2.82 ± 1.74 bb/100. Neither higher value showed a clear gain. |
+| Opponent defence | Keep calling by price | Every blend with minimum defence frequency lowered the estimate. Using minimum defence frequency alone cost 23.66 ± 5.65 bb/100. |
+
+### Third tuning pass on flop and turn sizes
+
+The baseline kept 75% of an opponent’s range after a postflop call. It offered 33%, 50% and 75% of the pot on dry flops, 50% and 75% on wet flops, and 50%, 75% and 100% on the turn. A flop counts as wet if two or more cards share a suit or all three ranks fit in one straight.
+
+A temporary build varied only the hero’s opening bet sizes. Raises, all-in rules, river sizes and opponent settings stayed fixed. All 10,000 baseline deck payouts matched the second pass with the 75% call setting. The hero earned +30.39 ± 5.10 bb/100 against five regulars on seed 1.
+
+Each row changes one set of sizes. We used the same six rotations per deck and 12 shards as in the second pass. Changes are in bb/100 with paired 95% margins computed across decks. The last column counts decks where the hero’s net payout over all six rotations changed.
+
+| Board | Sizes (% of pot) | bb/100 | Change from baseline | Decks changed |
+|---|---|---:|---:|---:|
+| Dry flop | 25, 33, 50, 75 | +30.38 | -0.009 ± 0.088 | 92 |
+| Dry flop | 33, 50, 75, 100 | +30.82 | +0.427 ± 0.599 | 225 |
+| Dry flop | 33, 75 | +30.39 | -0.001 ± 0.070 | 35 |
+| Dry flop | 25, 50, 100 | +30.87 | +0.482 ± 0.610 | 394 |
+| Wet flop | 33, 50, 75 | +30.24 | -0.151 ± 0.518 | 189 |
+| Wet flop | 50, 75, 100 | +32.72 | +2.333 ± 1.580 | 539 |
+| Wet flop | 66 | +29.96 | -0.426 ± 1.306 | 846 |
+| Wet flop | 33, 66, 100 | +32.59 | +2.199 ± 1.685 | 886 |
+| Turn | 33, 50, 75, 100 | +30.45 | +0.057 ± 0.158 | 73 |
+| Turn | 50, 75, 100, 125 | +29.57 | -0.819 ± 1.210 | 168 |
+| Turn | 50, 100 | +30.39 | +0.004 ± 0.121 | 18 |
+| Turn | 66, 100, 125 | +29.63 | -0.755 ± 1.248 | 249 |
+
+#### Validation on fresh decks
+
+We checked the best result for each board type and the second wet-flop set that gained more than its margin. Seeds 4 and 5 each used 10,000 decks per setting. The two seed columns show the change from the original sizing in bb/100. The pooled margin covers both validation seeds, excluding seed 1.
+
+| Board | Sizes (% of pot) | Seed 4 | Seed 5 | Pooled change |
+|---|---|---:|---:|---:|
+| Dry flop | 25, 50, 100 | +0.669 | +0.251 | +0.460 ± 0.644 |
+| Wet flop | 50, 75, 100 | +1.428 | +1.236 | +1.332 ± 0.888 |
+| Wet flop | 33, 66, 100 | +1.822 | +1.679 | +1.751 ± 1.057 |
+| Turn | 33, 50, 75, 100 | +0.183 | +0.144 | +0.164 ± 0.117 |
+
+The dry-flop gain remained uncertain, so we kept the original sizes. Both wet-flop sets improved on the baseline. In a direct comparison, 33%, 66% and 100% gained 0.42 ± 0.58 bb/100 over 50%, 75% and 100%. With no clear advantage between them, we chose the seed 1 winner, which adds a pot-sized bet and keeps the existing smaller sizes.
+
+#### Combined sizing and regression checks
+
+The turn option changed only 149 of 20,000 validation deck payouts on its own. We tested it again with the pot-sized wet-flop option enabled. On those same validation decks, the turn option added +0.20 ± 0.13 bb/100 over the wet-flop change alone. The following comparisons use the same decks we used to validate the individual sizes.
+
+| Seed | Original sizes | Both additions | Change in bb/100 |
+|---|---:|---:|---:|
+| 1 (selection) | +30.39 | +32.98 | +2.59 ± 1.55 |
+| 4 | +30.24 | +31.90 | +1.65 ± 1.47 |
+| 5 | +30.61 | +32.02 | +1.41 ± 1.02 |
+| 4 and 5 pooled | +30.43 | +31.96 | +1.53 ± 0.90 |
+
+The pool check used seed 1 and 2,000 decks (12,000 hands per setting) for each opponent. We tested the wet-flop change alone, then both additions. The table compares both additions with the original sizes. Opponents kept the original sizes. The engine mirror baseline is zero by duplicate dealing. For the calling station, we reused the previous pass’s payouts with the 75% call setting on these same decks. Margins use the same method as the [second pass](#regression-checks).
+
+| Opponent | Original bb/100 | Both additions | Change in bb/100 | Decks changed |
+|---|---:|---:|---:|---:|
+| nit | +31.83 | +31.44 | -0.39 ± 3.04 | 59 |
+| maniac | +295.24 | +295.24 | +0.00 ± 0.00 | 0 |
+| random | +201.97 | +216.96 | +14.99 ± 52.99 | 972 |
+| old-engine | +59.28 | +46.59 | -12.69 ± 13.53 | 145 |
+| calling-station | +2115.49 | +2121.91 | +6.42 ± 16.81 | 162 |
+| engine | +0.00 | +1.70 | +1.70 ± 2.29 | 44 |
+| engine-reads | -2.88 | -2.15 | +0.73 ± 2.47 | 62 |
+
+The old-engine result was the largest potential loss. On seed 4 with 10,000 decks per setting, the change was +0.45 ± 6.04 bb/100. That bot uses fresh randomness for equity estimates. No matchup showed a consistent loss, though the short pool runs leave substantial uncertainty, especially against the random bot.
+
+#### Current defaults and next pass
+
+Keep the pot-sized option on wet flops and the 33% option on turns. Together they gained **1.53 ± 0.90 bb/100** against five regulars on seeds 4 and 5 (120,000 hands per setting). These are additional sizes for the engine to compare when nobody has bet. The [postflop decision code](../poker-helper/src-tauri/crates/poker_agent/src/postflop/decision.rs) still uses the original dry-flop sizes, river sizes, raise multiplier and all-in thresholds.
+
+Use **+32.98 ± 5.23 bb/100** as the seed 1 baseline for the next pass. Run the [regular matchup](#regular-opponent) with 10,000 decks and 12 shards. The next sizing question is whether changing the river options of 50%, 75% and 125% improves results. Keep the other streets fixed, validate on unused seeds and check the bot pool. All-in thresholds, implied odds and the threshold for re-raising remain open.
+
+### Simulator performance
+
+The regular matchup took **7.6 seconds** after optimization, down from 33.0 seconds (4.3 times as fast). These are median wall times for three runs per version on a Ryzen 5 5500U. The original runs took 32.4 to 34.7 seconds and the optimized runs took 7.3 to 8.9 seconds. Each run used 10,000 decks, six rotations per deck and six threads. Both versions reported +33.0 ± 5.2 bb/100. These timings apply to the regular matchup only.
+
+Run from `poker-helper/src-tauri`. Build once before timing the executable.
+
+```bash
+cargo build --release -p poker_sim
+target/release/poker_sim --hero engine --bot regular --format six-max --deals 10000 --seed 1 --shards 12 --threads 6
+```
+
+In a single-thread profile of 600 decks, exact heads-up flop equity took 9.74 of the 10.77 seconds spent on postflop advice. The engine now evaluates the hero once per possible final board and computes the hero’s exact pot share against each opposing hand once per decision. Comparing different bets just changes the weights of those hands. The cache expires at the end of the decision. Multiway equity still uses the same Monte Carlo budget and seeds.
+
+Both simulator engine bots use `recommend_with_seed` to skip postflop response plans and the display breakdown. The Advisor still builds those reports. To check for changes in play we compared traces from temporary builds before and after the optimization. Each trace included the cards, seat rotation, every action and the final chip changes for all seats. All 498,890 actions and all payouts matched over 65,200 hands.
+
+| Hero | Opponent | Format | Hands |
+|---|---|---|---:|
+| engine | regular | Six-max | 60,000 |
+| engine-reads | regular | Six-max | 2,400 |
+| engine | engine-reads | Six-max | 1,200 |
+| engine | random | Heads-up | 1,000 |
+| engine | calling-station | Six-max | 600 |
+
+For quick checks, `--deals 2000` plays 12,000 six-max hands. The optimized build took 8.1 seconds on one thread, 1.7 on six and 1.4 on twelve in single runs. Keep 10,000 decks for comparisons with the recorded baseline. Use fresh seeds for validation.
