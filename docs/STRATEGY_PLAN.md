@@ -852,3 +852,26 @@ We replayed seeds 20 and 21 and matched all 40,865 replies to the saved records.
 | Both | 421 | 1,105 | 26 | 11 | 1,563 |
 
 These replies came from 838 plans. Several sizes in the same plan could disagree. All calls left chips behind, had at least four outs and required at most 25% of the remaining effective stack in future winnings. There were no river cases.
+
+### Eighth pass on implied odds in response plans
+
+We kept the change to two-player response plans and fold limits. It corrected all 1,563 missed calls on seeds 20 and 21. On two fresh seeds it corrected another 1,518 without losing a single correct prediction. The engine made the same decisions throughout the fresh hands, so these results measure consistency with live play. They tell us nothing about a change in win rate.
+
+With one opponent left on the flop or turn, the advisor now uses the engine’s [implied-odds rule](#sixth-tuning-pass-on-implied-odds) after a check, bet or raise. With at least four outs, it finds the largest whole-chip call that leaves chips behind and requires at most 25% of the remaining effective stack in future winnings. It extends the existing fold limit only when that call justifies a higher price. Planned raises stay intact.
+
+For a raise, the advisor first counts the pot once both players have matched the hero’s wager. It credits chips already committed this street and uses the shorter starting stack. The limit shown to the player includes the hero’s wager. For example, after a bet of 3 chips, an affordable call of 12 means the opponent can raise to 15.
+
+#### Replay on fresh decks
+
+We repeated the previous replay against regulars with 100 big blind stacks, no reads, 12 shards and one rotation per seat. We compared each legal size with the same reply at `d7b1084`. The margins show 1.96 times the paired standard error, grouped by deck.
+
+| Format | Seed | Decks | Legal replies | Before | After | Change in points | Corrected calls |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Heads-up | 22 | 4,000 | 11,511 | 93.32% | 97.71% | +4.39 ± 0.59 | 505 |
+| Six-max, two left | 23 | 10,000 | 29,961 | 94.17% | 97.55% | +3.38 ± 0.31 | 1,013 |
+
+Agreement rose from 38,955 of 41,472 replies (93.93%) to 40,473 (97.59%). Every changed prediction went from fold to call where the engine called. The legal sizes and replayed actions matched the baseline. Across 68,000 hands, all 476,393 actions and amounts in the original games matched as well.
+
+All 999 remaining disagreements involved a raise. The advisor planned 673 calls and 10 folds where the engine raised, and 316 raises where it called.
+
+Separately, 257 all-in calls exceeded the summary’s fold limit in both versions (84 heads-up and 173 six-max). The individual responses agreed with the engine in every case. An all-in realizes full equity, while the summary discounts equity out of position when chips remain. The implied-odds change left those cases untouched.

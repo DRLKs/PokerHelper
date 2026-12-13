@@ -34,6 +34,8 @@ The [implied-odds sweep](./docs/STRATEGY_PLAN.md#sixth-tuning-pass-on-implied-od
 
 The [re-raise study](./docs/STRATEGY_PLAN.md#seventh-tuning-pass-on-planned-re-raises) compared the advisor’s plans with the engine’s decisions after replaying each planned bet or raise. With one opponent left, the advisor now plans to re-raise at 50% realized equity when facing a flop or turn raise. Agreement rose from **92.16% to 93.69%** over 40,865 replies on fresh decks. The change affects advice about future actions only.
 
+With one opponent left, [response plans and fold limits](./docs/STRATEGY_PLAN.md#eighth-pass-on-implied-odds-in-response-plans) now account for implied odds on the flop and turn. Agreement with the engine rose from **93.93% to 97.59%** across 41,472 fresh replies. All 476,393 actions in the original hands stayed the same.
+
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 
 | Opponent | How the bot plays | bb/100 (95% CI) |

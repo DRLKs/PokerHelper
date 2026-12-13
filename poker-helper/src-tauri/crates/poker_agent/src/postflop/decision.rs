@@ -221,6 +221,34 @@ struct Candidate {
     ev: f64,
 }
 
+struct Draw {
+    hit: Probability,
+}
+
+impl Draw {
+    fn required_winnings(&self, call: Chips, pot: Chips, behind: Chips) -> Option<Chips> {
+        let needed = implied_odds_needed(call, pot, self.hit)?;
+        (needed.as_f64() <= IMPLIED_ODDS_STACK_SHARE * behind.as_f64()).then_some(needed)
+    }
+
+    fn max_call(&self, matched_pot: Chips, remaining: Chips) -> Chips {
+        let mut affordable = Chips::ZERO;
+        let mut unaffordable = remaining;
+        while unaffordable.0 - affordable.0 > 1 {
+            let call = Chips(affordable.0.midpoint(unaffordable.0));
+            if self
+                .required_winnings(call, matched_pot + call, remaining - call)
+                .is_some()
+            {
+                affordable = call;
+            } else {
+                unaffordable = call;
+            }
+        }
+        affordable
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PlannedWager {
     Bet,
@@ -521,30 +549,53 @@ impl<'a> Spot<'a> {
         })
     }
 
-    /// Turns a fold into a call when a draw of at least 4 outs needs to win
-    /// no more than a quarter of the stack behind on later streets.
-    fn implied_odds_call(&self, passive: &Candidate, equity: Probability) -> Option<Candidate> {
-        let draw_can_still_come = !self.street.is_river() && self.reading.outs >= MIN_DRAW_OUTS;
-        let call = self.legal.to_call;
-        let call_leaves_chips_behind = call < self.hero.stack;
-        if !matches!(passive.line, Line::Fold) || !draw_can_still_come || !call_leaves_chips_behind
-        {
+    fn draw(&self) -> Option<Draw> {
+        if self.street.is_river() || self.reading.outs < MIN_DRAW_OUTS {
             return None;
         }
         let unseen_cards = DECK_SIZE as u32 - self.dead_cards.count_ones();
         let hit = Probability::saturating(self.reading.outs as f64 / unseen_cards as f64);
-        let needed_later = implied_odds_needed(call, self.pot, hit)?;
+        Some(Draw { hit })
+    }
+
+    fn implied_odds_call(&self, passive: &Candidate, equity: Probability) -> Option<Candidate> {
+        let call = self.legal.to_call;
+        if !matches!(passive.line, Line::Fold) || call >= self.hero.stack {
+            return None;
+        }
+        let draw = self.draw()?;
         let behind_after_call = self
             .table
             .effective_stack(self.table.hero())
             .saturating_sub(self.hero.committed_this_street + call);
-        let affordable =
-            needed_later.as_f64() <= IMPLIED_ODDS_STACK_SHARE * behind_after_call.as_f64();
-        affordable.then(|| Candidate {
+        let needed_later = draw.required_winnings(call, self.pot, behind_after_call)?;
+        Some(Candidate {
             recommendation: recommendation_for(Intent::Call, self.legal, self.table),
             line: Line::ImpliedOddsCall { needed_later },
             ev: self.realization * equity.fraction() * (self.pot + call).as_f64() - call.as_f64(),
         })
+    }
+
+    fn extended_draw_limit(
+        &self,
+        recommendation: Recommendation,
+        price_limit: CallLimit,
+    ) -> Option<Chips> {
+        let (CallLimit::UpTo(limit), [opponent]) = (price_limit, self.opponents.as_slice()) else {
+            return None;
+        };
+        let draw = self.draw()?;
+        let hero_total = raise_total(recommendation).unwrap_or(Chips::ZERO);
+        let effective = self
+            .hero
+            .stack_at_street_start()
+            .min(opponent.stack_at_street_start());
+        let remaining = effective.saturating_sub(hero_total);
+        let matched_pot = self.pot
+            + hero_total.saturating_sub(self.hero.committed_this_street)
+            + hero_total.saturating_sub(opponent.seat.committed_this_street);
+        let draw_limit = hero_total + draw.max_call(matched_pot, remaining);
+        (draw_limit > limit).then_some(draw_limit)
     }
 
     /// What to do when an opponent bets after a check, or raises after a
@@ -563,7 +614,18 @@ impl<'a> Spot<'a> {
                 None
             }
         };
-        Ok(plan.map(|(fold_above, responses)| ResponsePlan {
+        let Some((mut fold_above, mut responses)) = plan else {
+            return Ok(None);
+        };
+        if let Some(limit) = self.extended_draw_limit(recommendation, fold_above) {
+            fold_above = CallLimit::UpTo(limit);
+            for planned in &mut responses {
+                if planned.total <= limit && planned.response == PlannedResponse::Fold {
+                    planned.response = PlannedResponse::Call;
+                }
+            }
+        }
+        Ok(Some(ResponsePlan {
             summary: fold_above_summary(fold_above, recommendation, self.table.big_blind()),
             fold_above,
             responses,
@@ -1211,6 +1273,120 @@ mod tests {
             ),
             "{advice:?}"
         );
+    }
+
+    #[test]
+    fn draw_limit_matches_the_last_affordable_call_in_whole_chips() {
+        use super::Draw;
+        use crate::math::Probability;
+
+        for outs in [4, 8, 9, 15] {
+            let draw = Draw {
+                hit: Probability::saturating(f64::from(outs) / 47.0),
+            };
+            for remaining in [0, 1, 7, 90, 195, 975] {
+                let limit = draw.max_call(Chips(11), Chips(remaining));
+                for call in 1..=remaining {
+                    let affordable = call < remaining
+                        && draw
+                            .required_winnings(
+                                Chips(call),
+                                Chips(11 + call),
+                                Chips(remaining - call),
+                            )
+                            .is_some();
+                    assert_eq!(
+                        call <= limit.0,
+                        affordable,
+                        "{outs} outs, {remaining} behind, call {call}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn turn_draw_plan_uses_the_shorter_stack_and_matches_replayed_bets() {
+        let mut setup = button_against_big_blind(BIG_BLIND, "9c 8d", "Jh 7s 2c 3d");
+        setup.seats[BIG_BLIND as usize].stack = Chips(500);
+        setup.seats[BUTTON as usize].stack = Chips(395);
+        let advice_before = advice(setup.clone());
+        assert_eq!(advice_before.recommendation, Recommendation::Check);
+        let plan = advice_before.response_plan.unwrap();
+        assert_eq!(plan.fold_above, CallLimit::UpTo(Chips(11)));
+        assert_eq!(plan.summary, "Fold if they bet more than 11 (5.5 BB).");
+        let checked = check(setup, BIG_BLIND);
+        for planned in plan.responses.iter().filter(|bet| bet.total <= Chips(11)) {
+            assert_eq!(planned.response, PlannedResponse::Call);
+            let reply = advice(bet(checked.clone(), BUTTON, planned.total.0));
+            assert_eq!(
+                reply.recommendation,
+                Recommendation::Call {
+                    amount: planned.total
+                }
+            );
+        }
+        assert_eq!(
+            advice(bet(checked, BUTTON, 12)).recommendation,
+            Recommendation::Fold
+        );
+    }
+
+    #[test]
+    fn multiway_draws_do_not_extend_the_planned_call_limit() {
+        use super::{Charts, MonteCarloSeed, PostflopStreet, Spot};
+
+        let mut setup = button_against_big_blind(BIG_BLIND, "9c 8d", "Jh 7s 2c 3d");
+        setup.seats[SMALL_BLIND as usize] = seat(195, 0, SeatStatus::Active);
+        setup.pot_from_previous_streets = Chips(15);
+        setup.history.insert(
+            1,
+            act(
+                SMALL_BLIND,
+                Street::Preflop,
+                PlayerAction::Call { to: Chips(5) },
+            ),
+        );
+        let table = TableState::new(check(setup, SMALL_BLIND)).unwrap();
+        let legal = legal_actions(&table, table.hero()).unwrap();
+        let spot = Spot::read(
+            &table,
+            &legal,
+            Charts::embedded().unwrap(),
+            PostflopStreet::Turn,
+            &TableReads::none(),
+            MonteCarloSeed::Fixed(1),
+        )
+        .unwrap();
+        assert!(spot.draw().is_some());
+        assert_eq!(
+            spot.extended_draw_limit(Recommendation::Check, CallLimit::UpTo(Chips::ZERO)),
+            None
+        );
+    }
+
+    #[test]
+    fn flop_draw_limit_includes_the_initial_bet_in_the_raise_total() {
+        let plan = advice(heads_up_flop("As 8d", "Kh Kd Ks"));
+        assert_eq!(
+            plan.recommendation,
+            Recommendation::BetTo { total: Chips(3) }
+        );
+        assert_eq!(plan.if_reraised, Some(PlannedResponse::Call));
+        let responses = plan.response_plan.unwrap();
+        assert_eq!(responses.fold_above, CallLimit::UpTo(Chips(15)));
+        assert_eq!(
+            responses.summary,
+            "Fold if they raise to more than 15 (7.5 BB)."
+        );
+        for planned in responses.responses {
+            let expected = if planned.total <= Chips(15) {
+                PlannedResponse::Call
+            } else {
+                PlannedResponse::Fold
+            };
+            assert_eq!(planned.response, expected);
+        }
     }
 
     #[test]
