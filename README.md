@@ -30,6 +30,8 @@ The [river sizing sweep](./docs/STRATEGY_PLAN.md#fourth-tuning-pass-on-river-bet
 
 The [postflop all-in sweep](./docs/STRATEGY_PLAN.md#fifth-tuning-pass-on-postflop-all-ins) raised the threshold for automatically going all-in from one third to 40% of the stack at the start of the street. Preflop stays at one third. The change gained **0.95 ± 0.64 bb/100** against regulars on an independent 240,000-hand run. The current seed 1 result is **+33.50 ± 5.30 bb/100** over 60,000 hands.
 
+The [implied-odds sweep](./docs/STRATEGY_PLAN.md#sixth-tuning-pass-on-implied-odds) tested 12 alternatives on 360,000 fresh hands each against regulars. None showed a clear gain. The engine still requires at least four outs and limits the extra chips it needs to win later to 25% of the remaining effective stack.
+
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 
 | Opponent | How the bot plays | bb/100 (95% CI) |

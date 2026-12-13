@@ -742,6 +742,57 @@ We selected 40% for a final check on seed 12, with 40,000 new decks (240,000 han
 
 The updated engine reproduced all 50,000 individual deck payouts from the 40% experiment on seeds 1 and 12. For this check we added payout logging to the simulator and ran the updated engine with its normal settings.
 
-#### Next pass on implied odds
+### Sixth tuning pass on implied odds
 
-Use the [regular matchup](#regular-opponent) with seed 1, 10,000 decks and 12 shards. The new baseline is **+33.50 ± 5.30 bb/100**. On the flop or turn, the engine can call with at least four outs if the extra chips it needs to win later amount to at most 25% of the effective stack left after the call. Test the required outs and the share of the remaining stack separately. Hold the all-in rules and bet sizes fixed, validate on unused seeds and check the other bots. The re-raise threshold remains open.
+Keep **four outs and 25% of the remaining effective stack**. The 33% and 50% limits led on seed 1. Their gains fell to +0.067 ± 0.285 and +0.166 ± 0.458 bb/100 on fresh decks. Neither result supports changing the default.
+
+On the flop or turn, the engine can turn a fold into a call if a draw has at least four outs and the extra chips needed to break even are at most 25% of the effective stack left after calling. It uses the chance of hitting on the next card. This rule only applies when calling leaves chips behind and the engine would otherwise fold.
+
+We tested 12 alternatives in a temporary build of `1609400`. Five changed only the minimum number of outs. Six changed only the share of the remaining stack the hero could expect to win. The last disabled the implied-odds rule, so calls justified by the current price still went through. Opponents kept the original rules. Bet sizes, preflop play and all-in thresholds stayed fixed.
+
+#### Results against five regulars
+
+We used the [regular matchup](#regular-opponent) with six seat rotations per deck and 12 shards. All 10,000 baseline deck payouts on seed 1 matched the previous pass (**+33.50 ± 5.30 bb/100**). We repeated every comparison on 10,000 new decks each for seeds 13 and 14, then 40,000 more on seed 15. The last three columns cover 360,000 hands per setting and exclude seed 1.
+
+Each change in bb/100 compares net payouts on the same decks. Margins are 1.96 times the standard error of the paired differences across decks. These are individual 95% intervals. “Same” means the payouts matched on every deck. A changed hand counts one seat rotation in which the hero acted differently. A changed deck counts a difference in net chips across its six rotations.
+
+| Setting | Seed 1 | Seeds 13 and 14 | Seed 15 | All fresh seeds | Hands changed | Deck payouts changed |
+|---|---:|---:|---:|---:|---:|---:|
+| 5 outs | Same | Same | Same | Same | 0 | 0 |
+| 8 outs | -0.014 ± 0.082 | -0.012 ± 0.093 | -0.052 ± 0.099 | -0.038 ± 0.073 | 57 | 50 |
+| 9 outs | -0.232 ± 0.814 | +0.017 ± 0.301 | -0.289 ± 0.288 | -0.187 ± 0.216 | 403 | 372 |
+| 12 outs | -0.308 ± 1.030 | -0.195 ± 0.524 | -0.538 ± 0.411 | -0.424 ± 0.325 | 698 | 645 |
+| 15 outs | -0.683 ± 1.266 | -0.356 ± 0.676 | -0.577 ± 0.494 | -0.503 ± 0.399 | 841 | 778 |
+| 5% of stack | -0.640 ± 1.195 | -0.422 ± 0.669 | -0.569 ± 0.452 | -0.520 ± 0.375 | 737 | 684 |
+| 10% of stack | -0.248 ± 1.049 | -0.269 ± 0.601 | -0.467 ± 0.423 | -0.401 ± 0.346 | 501 | 478 |
+| 15% of stack | -0.032 ± 0.875 | -0.229 ± 0.533 | -0.326 ± 0.385 | -0.294 ± 0.312 | 374 | 358 |
+| 20% of stack | -0.029 ± 0.784 | -0.019 ± 0.277 | -0.217 ± 0.285 | -0.151 ± 0.212 | 199 | 190 |
+| 33% of stack | +0.763 ± 1.065 | +0.063 ± 0.462 | +0.069 ± 0.359 | +0.067 ± 0.285 | 899 | 877 |
+| 50% of stack | +1.200 ± 1.391 | +0.215 ± 0.829 | +0.141 ± 0.547 | +0.166 ± 0.458 | 1828 | 1756 |
+| Disabled | -0.642 ± 1.276 | -0.480 ± 0.727 | -0.453 ± 0.516 | -0.462 ± 0.421 | 887 | 819 |
+
+Raising the minimum to five outs changed no decisions against regulars in these runs. A four-out draw can still qualify with deeper stacks, as the [gutshot tests](../poker-helper/src-tauri/crates/poker_agent/src/postflop/decision.rs) illustrate. Disabling implied-odds calls changed 887 hands on fresh decks and cost 0.462 ± 0.421 bb/100.
+
+For opponents with deterministic decisions and no memory across hands, the temporary simulator replayed a seat rotation only when a setting changed the hero’s action. We checked the batch results against separate full runs on seed 1 for nine outs, the 50% limit and disabled implied odds. All 30,000 deck payouts matched.
+
+#### Checks against the other bots
+
+We tested both seed 1 leaders against the other seven bots on 2,000 decks each (12,000 hands per setting). The last two columns give changes from the baseline in bb/100. The random bot, maniac and engine with reads each played separate matches for every setting. Their margins use the [12 shard means](#regression-checks).
+
+| Opponent | Baseline | 33% of stack | 50% of stack |
+|---|---:|---:|---:|
+| nit | +33.35 | -0.100 ± 0.196 | -1.435 ± 0.597 |
+| maniac | +295.24 | Same | Same |
+| random | +213.75 | +17.091 ± 43.936 | +0.268 ± 57.183 |
+| old-engine | +41.48 | +20.262 ± 15.453 | +12.703 ± 15.388 |
+| engine | +0.00 | +0.629 ± 1.785 | +1.427 ± 2.539 |
+| engine-reads | -3.20 | -1.502 ± 3.524 | -0.512 ± 4.951 |
+| calling-station | +2105.12 | Same | Same |
+
+The 50% limit lost 1.435 ± 0.597 bb/100 against the nit on seed 1. On seeds 13 and 14 (10,000 decks each), the change was -0.485 ± 0.642 bb/100. The 33% limit returned -0.121 ± 0.263 bb/100 on those fresh decks.
+
+The old engine estimates equity with fresh random samples on each run. Its only aggressive action is an all-in. With equal starting stacks the hero cannot call that bet and still have chips behind. In a separate 12,000-hand check, none of the 12 settings changed a hero decision against that bot. The differences in the table reflect the old engine’s randomness. The calling station never bets, so the hero never faces a call.
+
+#### Next step on re-raises
+
+The [postflop advisor](../poker-helper/src-tauri/crates/poker_agent/src/postflop/decision.rs) uses the 60% realized-equity threshold in `respond` to plan what to do if an opponent bets or raises. The [simulator’s engine bots](../poker-helper/src-tauri/crates/poker_sim/src/bots.rs) use `recommend_with_seed`, which evaluates the current decision and skips those plans. Changing that threshold alone cannot change simulator payouts. To assess it, compare planned responses with the engine’s decisions after replaying the corresponding bets and raises.
