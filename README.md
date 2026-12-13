@@ -24,9 +24,11 @@ The `poker_sim` crate measures the decision engine by playing it against bots fo
 
 The second tuning pass raised the share of hands the engine keeps in an opponent's range after a postflop call from 55% to 75%. Against five regulars, the change gained **3.58 ± 1.22 bb/100** across two fresh seeds (120,000 hands per setting). The [strategy plan](./docs/STRATEGY_PLAN.md#second-tuning-pass-against-the-regular) lists all 20 variants and the regression checks.
 
-The [third tuning pass](./docs/STRATEGY_PLAN.md#third-tuning-pass-on-flop-and-turn-sizes) added a pot-sized bet on wet flops and a 33% bet on turns. Together they gained **1.53 ± 0.90 bb/100** against five regulars on seeds 4 and 5. The current seed 1 result is **+32.98 ± 5.23 bb/100** over 60,000 hands.
+The [third tuning pass](./docs/STRATEGY_PLAN.md#third-tuning-pass-on-flop-and-turn-sizes) added a pot-sized bet on wet flops and a 33% bet on turns. Together they gained **1.53 ± 0.90 bb/100** against five regulars on seeds 4 and 5.
 
 The [river sizing sweep](./docs/STRATEGY_PLAN.md#fourth-tuning-pass-on-river-bet-sizes) tested 12 alternatives. None of the six checked on fresh seeds showed a clear gain against regulars, so the engine keeps 50%, 75% and 125% of the pot. Against the calling station, 33%, 75% and 150% gained **23.70 ± 11.47 bb/100** on fresh seeds.
+
+The [postflop all-in sweep](./docs/STRATEGY_PLAN.md#fifth-tuning-pass-on-postflop-all-ins) raised the threshold for automatically going all-in from one third to 40% of the stack at the start of the street. Preflop stays at one third. The change gained **0.95 ± 0.64 bb/100** against regulars on an independent 240,000-hand run. The current seed 1 result is **+33.50 ± 5.30 bb/100** over 60,000 hands.
 
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 

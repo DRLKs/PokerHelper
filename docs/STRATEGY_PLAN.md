@@ -335,7 +335,7 @@ Phase 4 (module `postflop`) works as planned, with these choices and gaps:
 - When the hero bets or raises, each opponent continues with `1 - r` of its range, where `r` is the equity it needs to call. That is always more than the minimum defence frequency, so pure bluffs never show a profit and only hands with equity or draws bet. This suits the loose players of home and play-money games; balanced bluffing waits for phase 7 tuning.
 - In a multiway pot the hero's equity when called is measured against everyone who could continue, which makes betting less attractive with several players, as the plan intends.
 - Equity realization is 1.0 on the river and when the hero acts last, and 0.85 out of position. The suited and offsuit distinction from section 4 is not applied after the flop.
-- Bet sizes depend on the street and texture: 33%, 50% and 75% of the pot on a dry flop, 50%, 75% and 100% on a wet one, 33%, 50%, 75% and 100% on the turn, and 50%, 75% and 125% on the river. The engine adds an explicit all-in candidate up to 1.5 times the pot (2 times on the river). A bet that commits more than a third of the starting stack for the street also becomes an all-in. Facing a bet, the only raise size besides all-in is 3 times the bet.
+- Bet sizes depend on the street and texture. The engine considers 33%, 50% and 75% of the pot on a dry flop, 50%, 75% and 100% on a wet one, 33%, 50%, 75% and 100% on the turn, and 50%, 75% and 125% on the river. The engine adds an explicit all-in candidate up to 1.5 times the pot (2 times on the river). A bet or raise that commits more than 40% of the stack at the start of the street also becomes an all-in. Facing a bet, the only raise size besides all-in is 3 times the bet.
 - Range advantage and nut advantage are not computed: the hero's own range is not modelled, so board texture only selects bet sizes.
 - The "fold if they bet more than X" number and the full response plan are left for phase 6. After a bet or raise, `if_reraised` says whether to fold, call or re-raise against a raise to 3 times the size.
 - A postflop decision takes about 2 to 11 ms on a 12-thread desktop.
@@ -662,6 +662,86 @@ Against the nit, a longer check on seeds 6 and 7 (10,000 decks each) reduced the
 
 Against the calling station, the gain held up at +24.37 bb/100 on seed 6 and +23.03 on seed 7. Across both seeds (2,000 decks each, 24,000 hands per setting), the change was **+23.70 ± 11.47 bb/100**. This bot checks or calls every time. The result supports testing these sizes against opponents who rarely fold. It does not justify changing the defaults for all opponents or tell us which of the two size changes helped.
 
-#### Next pass on all-in thresholds
+### Fifth tuning pass on postflop all-ins
 
-Use the [regular matchup](#regular-opponent) with seed 1, 10,000 decks and 12 shards. The baseline stays at **+32.98 ± 5.23 bb/100**. The postflop engine considers an explicit all-in up to 1.5 times the pot on the flop and turn, and twice the pot on the river. Separately, a raise or bet that commits more than a third of the starting stack for the street becomes an all-in. Test those rules separately, keep bet sizes fixed and use unused seeds for validation. Implied odds and the threshold for re-raising remain open.
+The [advisor](../poker-helper/src-tauri/crates/poker_agent/src/advisor/mod.rs) now converts a postflop bet or raise to an all-in above **40%** of the stack at the start of the street. Exactly 40% stays a normal bet or raise. Preflop still uses one third.
+
+The baseline had two rules for going all-in after the flop.
+
+1. The engine considers an all-in if the remaining stack is at most 1.5 times the pot on the flop or turn, or twice the pot on the river.
+2. The engine converts a bet or raise into an all-in if the total committed on that street would exceed a third of the stack at the start of the street.
+
+We tested four alternatives for each of the two pot limits and four for the stack rule. Each run changed one rule for the hero after the flop in a temporary build of `8de43dd`. Preflop play, opponents, bet sizes and raise multipliers stayed fixed. Turning off one rule leaves the others active. The hero can still go all-in when the legal bet exhausts the stack or when calling for the remaining chips.
+
+Each setting played five [regulars](#regular-opponent) on 10,000 decks per seed, with six rotations and 12 shards. All 10,000 baseline payouts matched the river sweep on seed 1 (**+32.98 ± 5.23 bb/100**). We repeated all 12 comparisons on seeds 8 and 9, for 120,000 fresh hands per setting.
+
+#### When the pot limits matter
+
+On seed 1 with the original one-third rule, the hero could bet or raise 11,477 times on the flop and turn and 2,305 times on the river. The default pot limits offered an explicit all-in 243 and 453 times respectively. In all 696 cases, one of the ordinary bet or raise sizes already put the hero all-in. The engine evaluates each distinct chip total once.
+
+For example, with 150 chips behind and 100 in the pot on a dry flop, the 75-chip bet exceeds a third of the stack. It becomes a 150-chip all-in even with the explicit option disabled. Raising the flop and turn limit to three times the pot added a distinct option in just three decisions on these decks.
+
+#### Results against regulars
+
+The table shows changes in bb/100 from the baseline on the same decks. We paired the net payouts across all six rotations of each deck. Margins are 1.96 times the standard error of those differences. “Same” means every deck returned the same net payout. The intervals cover individual comparisons. With just one changed deck, the margin is a poor estimate of uncertainty.
+
+| Rule and limit | Seed 1 | Seed 8 | Seed 9 | Seeds 8 and 9 | Decks changed on 8 and 9 |
+|---|---:|---:|---:|---:|---:|
+| Flop and turn off | Same | Same | Same | Same | 0 |
+| Flop and turn 1× pot | Same | Same | Same | Same | 0 |
+| Flop and turn 2× pot | Same | Same | Same | Same | 0 |
+| Flop and turn 3× pot | -0.050 ± 0.098 | Same | Same | Same | 0 |
+| River off | Same | Same | Same | Same | 0 |
+| River 1.5× pot | Same | Same | Same | Same | 0 |
+| River 2.5× pot | Same | Same | Same | Same | 0 |
+| River 3× pot | Same | Same | Same | Same | 0 |
+| Stack 25% | -1.475 ± 1.350 | -1.162 | -1.470 | -1.316 ± 0.929 | 129 |
+| Stack 40% | +0.517 ± 1.197 | +1.568 | +1.087 | +1.327 ± 0.998 | 98 |
+| Stack 50% | -0.200 ± 1.592 | +1.459 | +1.560 | +1.509 ± 1.170 | 148 |
+| Stack off | +2.091 ± 2.172 | +3.789 | +3.636 | +3.712 ± 1.569 | 267 |
+
+#### Second check on stack commitment
+
+Three alternatives gained on both seeds 8 and 9. We checked them on two more seeds, again using 10,000 decks each. The last column covers 240,000 hands per setting and excludes seed 1. The baseline on those four seeds was +32.72 ± 2.59 bb/100.
+
+| Stack rule | Seed 10 | Seed 11 | Seeds 10 and 11 | Seeds 8 to 11 |
+|---|---:|---:|---:|---:|
+| Stack 40% | +0.05 | +0.53 | +0.29 ± 1.01 | +0.81 ± 0.71 |
+| Stack 50% | -0.28 | +1.16 | +0.44 ± 1.12 | +0.97 ± 0.81 |
+| Stack off | +2.17 | +2.63 | +2.40 ± 1.75 | +3.06 ± 1.18 |
+
+#### Other opponents
+
+Each matchup used seed 1 and 2,000 decks (12,000 hands per setting). The three right columns give changes from the baseline in bb/100. We used the [same margins as the second pass](#regression-checks), with 12 independent shard means for the random bot, maniac and engine with reads. We reused the river sweep’s baseline payouts except against the old engine, whose equity calculations draw fresh random samples. Both engine opponents kept the original rules.
+
+| Opponent | Baseline bb/100 | 40% | 50% | Conversion off |
+|---|---:|---:|---:|---:|
+| nit | +31.44 | +1.90 ± 1.89 | +3.12 ± 2.37 | +4.21 ± 2.97 |
+| maniac | +295.24 | Same | Same | Same |
+| random | +216.96 | -3.21 ± 22.25 | -16.00 ± 37.37 | -51.77 ± 48.76 |
+| old-engine | +49.98 | +15.04 ± 15.86 | +3.30 ± 14.84 | +4.16 ± 14.16 |
+| engine | +0.00 | -0.10 ± 0.41 | -0.42 ± 0.75 | +1.45 ± 2.95 |
+| engine-reads | -3.93 | -0.17 ± 0.38 | -0.14 ± 3.40 | +1.04 ± 4.55 |
+| calling-station | +2121.91 | -16.78 ± 24.05 | -54.45 ± 39.10 | -158.08 ± 49.45 |
+
+The loss against the random bot with conversion off did not repeat. A longer run on seed 16 (10,000 decks) gave +4.68 ± 29.57 bb/100. The interval still allows substantial gains or losses.
+
+We repeated the calling station matchup on seed 6 with 2,000 more decks per setting. The combined column covers 24,000 hands per setting. All entries are changes in bb/100.
+
+| Stack rule | Seed 6 | Seeds 1 and 6 |
+|---|---:|---:|
+| Stack 40% | +6.39 ± 21.19 | -5.20 ± 16.03 |
+| Stack 50% | -23.23 ± 35.79 | -38.84 ± 26.50 |
+| Stack off | -114.72 ± 45.40 | -136.40 ± 33.57 |
+
+#### Decision and independent check
+
+Keep the explicit pot limits. None of the eight alternatives changed a single payout on seeds 8 and 9. Lowering the stack threshold to 25% cost 1.32 ± 0.93 bb/100 against regulars. Both 50% and disabling conversion gained against regulars but lost against the calling station on both runs. The 40% threshold gained on all four fresh seeds against regulars and showed no clear loss against the other bots.
+
+We selected 40% for a final check on seed 12, with 40,000 new decks (240,000 hands per setting). The baseline earned +31.82 ± 2.55 bb/100 and 40% earned +32.77 ± 2.56. The paired change was **+0.95 ± 0.64 bb/100**. The hero’s net payout changed on 169 decks. Across seeds 8 through 12 the gain was +0.88 ± 0.48 bb/100, including the decks used to select the threshold.
+
+The updated engine reproduced all 50,000 individual deck payouts from the 40% experiment on seeds 1 and 12. For this check we added payout logging to the simulator and ran the updated engine with its normal settings.
+
+#### Next pass on implied odds
+
+Use the [regular matchup](#regular-opponent) with seed 1, 10,000 decks and 12 shards. The new baseline is **+33.50 ± 5.30 bb/100**. On the flop or turn, the engine can call with at least four outs if the extra chips it needs to win later amount to at most 25% of the effective stack left after the call. Test the required outs and the share of the remaining stack separately. Hold the all-in rules and bet sizes fixed, validate on unused seeds and check the other bots. The re-raise threshold remains open.

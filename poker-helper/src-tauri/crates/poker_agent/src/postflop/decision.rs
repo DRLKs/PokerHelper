@@ -364,7 +364,7 @@ impl<'a> Spot<'a> {
                 ev: 0.0,
             },
             Candidate {
-                recommendation: recommendation_for(Intent::Call, self.legal, &self.hero),
+                recommendation: recommendation_for(Intent::Call, self.legal, self.table),
                 line: Line::Call,
                 ev: realized * (self.pot + call).as_f64() - call.as_f64(),
             },
@@ -379,7 +379,7 @@ impl<'a> Spot<'a> {
             let recommendation = self.named_for_the_street(recommendation_for(
                 Intent::RaiseTo(target),
                 self.legal,
-                &self.hero,
+                self.table,
             ));
             let Some(total) = raise_total(recommendation) else {
                 continue;
@@ -515,7 +515,7 @@ impl<'a> Spot<'a> {
         let affordable =
             needed_later.as_f64() <= IMPLIED_ODDS_STACK_SHARE * behind_after_call.as_f64();
         affordable.then(|| Candidate {
-            recommendation: recommendation_for(Intent::Call, self.legal, &self.hero),
+            recommendation: recommendation_for(Intent::Call, self.legal, self.table),
             line: Line::ImpliedOddsCall { needed_later },
             ev: self.realization * equity.fraction() * (self.pot + call).as_f64() - call.as_f64(),
         })
