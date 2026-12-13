@@ -32,6 +32,8 @@ The [postflop all-in sweep](./docs/STRATEGY_PLAN.md#fifth-tuning-pass-on-postflo
 
 The [implied-odds sweep](./docs/STRATEGY_PLAN.md#sixth-tuning-pass-on-implied-odds) tested 12 alternatives on 360,000 fresh hands each against regulars. None showed a clear gain. The engine still requires at least four outs and limits the extra chips it needs to win later to 25% of the remaining effective stack.
 
+The [re-raise study](./docs/STRATEGY_PLAN.md#seventh-tuning-pass-on-planned-re-raises) compared the advisor’s plans with the engine’s decisions after replaying each planned bet or raise. With one opponent left, the advisor now plans to re-raise at 50% realized equity when facing a flop or turn raise. Agreement rose from **92.16% to 93.69%** over 40,865 replies on fresh decks. The change affects advice about future actions only.
+
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 
 | Opponent | How the bot plays | bb/100 (95% CI) |

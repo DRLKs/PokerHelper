@@ -30,7 +30,8 @@ const RIVER_ALL_IN_MAX_POT_MULTIPLE: f64 = 2.0;
 const MIN_DRAW_OUTS: u8 = 4;
 /// Share of the stack behind a draw may expect to win when it completes.
 const IMPLIED_ODDS_STACK_SHARE: f64 = 0.25;
-const RERAISE_EQUITY: f64 = 0.6;
+const DEFAULT_RERAISE_EQUITY: f64 = 0.60;
+const HEADS_UP_RERAISE_EQUITY_BEFORE_RIVER: f64 = 0.50;
 
 const DRY_FLOP_BET_SIZES: [f64; 3] = [0.33, 0.5, 0.75];
 const WET_FLOP_BET_SIZES: [f64; 3] = [0.5, 0.75, 1.0];
@@ -218,6 +219,31 @@ struct Candidate {
     line: Line,
     /// Expected chips won from now on, compared with folding.
     ev: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlannedWager {
+    Bet,
+    Raise,
+    AllIn,
+}
+
+impl PlannedWager {
+    fn warrants_reraise(
+        self,
+        street: PostflopStreet,
+        opponents: usize,
+        realized: Probability,
+    ) -> bool {
+        let threshold = match self {
+            Self::AllIn => return false,
+            Self::Raise if opponents == 1 && !street.is_river() => {
+                HEADS_UP_RERAISE_EQUITY_BEFORE_RIVER
+            }
+            Self::Bet | Self::Raise => DEFAULT_RERAISE_EQUITY,
+        };
+        realized.fraction() >= threshold
+    }
 }
 
 /// The facts of one postflop decision.
@@ -582,9 +608,16 @@ impl<'a> Spot<'a> {
         sizes.dedup();
         let responses = sizes
             .into_iter()
-            .map(|bet| PlannedBet {
-                total: bet,
-                response: self.respond(bet.min(all_in), self.pot + bet, bet >= all_in, equity),
+            .map(|bet| {
+                let wager = if bet == all_in {
+                    PlannedWager::AllIn
+                } else {
+                    PlannedWager::Bet
+                };
+                PlannedBet {
+                    total: bet,
+                    response: self.respond(bet, self.pot + bet, wager, equity),
+                }
             })
             .collect();
         let realized = Probability::saturating(self.realization * equity.fraction());
@@ -646,14 +679,16 @@ impl<'a> Spot<'a> {
             .map(|raise_to| {
                 let call = raise_to.saturating_sub(total).min(behind_after_bet);
                 let raiser_adds = raise_to.saturating_sub(raiser_committed);
+                let wager = if call == behind_after_bet
+                    || (self.opponents.len() == 1 && raise_to == largest_raise)
+                {
+                    PlannedWager::AllIn
+                } else {
+                    PlannedWager::Raise
+                };
                 PlannedBet {
                     total: raise_to,
-                    response: self.respond(
-                        call,
-                        pot_after_bet + raiser_adds,
-                        call == behind_after_bet,
-                        equity,
-                    ),
+                    response: self.respond(call, pot_after_bet + raiser_adds, wager, equity),
                 }
             })
             .collect();
@@ -670,18 +705,17 @@ impl<'a> Spot<'a> {
         narrow(range, self.board, self.dead_cards, narrowing).range
     }
 
-    /// Re-raise with 60% realized equity when chips stay behind, call when
-    /// the equity beats the price, fold otherwise.
     fn respond(
         &self,
         call: Chips,
         pot_before_call: Chips,
-        calling_is_all_in: bool,
+        wager: PlannedWager,
         equity: Probability,
     ) -> PlannedResponse {
-        let realized =
-            Probability::saturating(self.realization_for(calling_is_all_in) * equity.fraction());
-        if !calling_is_all_in && realized.fraction() >= RERAISE_EQUITY {
+        let realized = Probability::saturating(
+            self.realization_for(wager == PlannedWager::AllIn) * equity.fraction(),
+        );
+        if wager.warrants_reraise(self.street, self.opponents.len(), realized) {
             PlannedResponse::ReRaise
         } else if realized >= required_equity(call, pot_before_call) {
             PlannedResponse::Call
@@ -1256,6 +1290,77 @@ mod tests {
                 | Recommendation::AllIn { .. } => {}
             }
         }
+    }
+
+    #[test]
+    fn only_heads_up_raises_before_the_river_use_half_equity() {
+        use super::{PlannedWager, PostflopStreet};
+        use crate::math::Probability;
+
+        let half = Probability::saturating(0.5);
+        let below = Probability::saturating(0.499);
+        let default = Probability::saturating(0.6);
+        for street in [PostflopStreet::Flop, PostflopStreet::Turn] {
+            assert!(PlannedWager::Raise.warrants_reraise(street, 1, half));
+            assert!(!PlannedWager::Raise.warrants_reraise(street, 1, below));
+            assert!(!PlannedWager::Raise.warrants_reraise(street, 2, half));
+            assert!(!PlannedWager::Bet.warrants_reraise(street, 1, half));
+            assert!(PlannedWager::Raise.warrants_reraise(street, 2, default));
+            assert!(PlannedWager::Bet.warrants_reraise(street, 1, default));
+            assert!(!PlannedWager::AllIn.warrants_reraise(street, 1, Probability::ONE));
+        }
+        let river = PostflopStreet::River;
+        assert!(!PlannedWager::Raise.warrants_reraise(river, 1, half));
+        assert!(PlannedWager::Raise.warrants_reraise(river, 1, default));
+    }
+
+    fn heads_up_flop(hero_cards: &str, board: &str) -> TableSetup {
+        let mut setup = six_max_preflop(1, hero_cards);
+        setup.seats = vec![seat(195, 0, SeatStatus::Active); 2];
+        setup.board = cards(board);
+        setup.pot_from_previous_streets = Chips(10);
+        setup.history = vec![
+            act(
+                BUTTON,
+                Street::Preflop,
+                PlayerAction::Raise { to: Chips(5) },
+            ),
+            act(1, Street::Preflop, PlayerAction::Call { to: Chips(5) }),
+        ];
+        setup
+    }
+
+    #[test]
+    fn flop_plan_matches_the_raise_after_replaying_the_bet() {
+        let setup = heads_up_flop("7d 4d", "7c As 4c");
+        let plan = advice(setup.clone());
+        assert_eq!(
+            plan.recommendation,
+            Recommendation::BetTo { total: Chips(10) }
+        );
+        assert_eq!(plan.if_reraised, Some(PlannedResponse::ReRaise));
+
+        let mut facing_raise = bet(setup, 1, 10);
+        facing_raise.seats[0] = seat(165, 30, SeatStatus::Active);
+        facing_raise.history.push(act(
+            BUTTON,
+            Street::Flop,
+            PlayerAction::Raise { to: Chips(30) },
+        ));
+        assert_eq!(
+            advice(facing_raise).recommendation,
+            Recommendation::AllIn { total: Chips(195) }
+        );
+    }
+
+    #[test]
+    fn calls_when_the_only_opponent_raises_all_in_for_less() {
+        let mut setup = heads_up_flop("7d 7s", "7c 7h 4c");
+        setup.seats[0].stack = Chips(30);
+        let plan = advice(setup).response_plan.unwrap();
+        let shove = plan.responses.last().unwrap();
+        assert_eq!(shove.total, Chips(30));
+        assert_eq!(shove.response, PlannedResponse::Call);
     }
 
     #[test]

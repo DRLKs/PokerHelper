@@ -793,6 +793,52 @@ The 50% limit lost 1.435 ± 0.597 bb/100 against the nit on seed 1. On seeds 13 
 
 The old engine estimates equity with fresh random samples on each run. Its only aggressive action is an all-in. With equal starting stacks the hero cannot call that bet and still have chips behind. In a separate 12,000-hand check, none of the 12 settings changed a hero decision against that bot. The differences in the table reflect the old engine’s randomness. The calling station never bets, so the hero never faces a call.
 
-#### Next step on re-raises
+### Seventh tuning pass on planned re-raises
 
-The [postflop advisor](../poker-helper/src-tauri/crates/poker_agent/src/postflop/decision.rs) uses the 60% realized-equity threshold in `respond` to plan what to do if an opponent bets or raises. The [simulator’s engine bots](../poker-helper/src-tauri/crates/poker_sim/src/bots.rs) use `recommend_with_seed`, which evaluates the current decision and skips those plans. Changing that threshold alone cannot change simulator payouts. To assess it, compare planned responses with the engine’s decisions after replaying the corresponding bets and raises.
+The [postflop advisor](../poker-helper/src-tauri/crates/poker_agent/src/postflop/decision.rs) now plans a re-raise at **50% realized equity** when one opponent raises the hero’s flop or turn bet or raise and both players have chips left. The threshold stays at 60% after a check, on the river and in multiway pots. If the only opponent raises all-in for less than the hero’s stack, the plan now offers a call or fold. The hero cannot raise again.
+
+This changes the response plan and its three-times-raise summary. The engine still evaluates the current action independently. Bet sizes and all-in thresholds stay fixed. The [simulator’s engine bots](../poker-helper/src-tauri/crates/poker_sim/src/bots.rs) skip response plans, so a win-rate comparison cannot measure this change.
+
+#### Replay method
+
+A temporary build of `33ba933` ran the engine without reads against regular bots. Each match used 100 big blind starting stacks, blinds of 5 and 10 chips, 12 shards and one rotation per seat. We kept postflop decisions with two players left in the hand and a response plan. In six-max hands, the other four players had folded.
+
+For each planned size, we copied the hand, applied the hero’s recommended action and checked the opponent’s legal bet or raise bounds. We applied the exact planned size, asked `recommend_with_seed` for the hero’s new action and checked its legality. The original hand continued unaffected. The replay used the simulator’s seed for each table view. We classified an all-in as a call if it only matched the opponent’s bet and as a raise if it increased the bet.
+
+Agreement is the share of legal sizes for which the plan and the new decision both say fold, call or raise. Each size counts once even if the regular would rarely choose it. This measures consistency with the engine. It does not show whether the action is optimal or more profitable.
+
+#### Nine thresholds
+
+We first tested each threshold across all postflop plans, including responses to bets after checks. Seed 1 selected 50% on 11,666 legal replies. The heads-up runs used 4,000 decks per seed. Seeds 17 and 18 covered 23,757 replies. The six-max check used 10,000 decks on seed 19 and covered 30,398 replies. No proposed size fell outside the legal bounds in these equal-stack runs.
+
+Changes are percentage points relative to 60% on the same replies. Each margin is 1.96 times the paired standard error, grouping all sizes, decisions and rotations from the same deck together.
+
+| Threshold | Heads-up, seed 1 | Heads-up, seeds 17 and 18 | Change (points) | Six-max, seed 19 | Change (points) |
+|---|---:|---:|---:|---:|---:|
+| 40% | 90.93% | 90.66% | -1.30 ± 0.59 | 92.12% | +0.31 ± 0.53 |
+| 45% | 92.12% | 92.28% | +0.31 ± 0.47 | 93.29% | +1.48 ± 0.43 |
+| 50% | 92.72% | 93.40% | +1.43 ± 0.35 | 93.55% | +1.74 ± 0.34 |
+| 55% | 92.26% | 92.80% | +0.83 ± 0.21 | 92.70% | +0.89 ± 0.22 |
+| 60% | 91.39% | 91.96% | Baseline | 91.81% | Baseline |
+| 65% | 90.38% | 91.14% | -0.83 ± 0.21 | 90.47% | -1.34 ± 0.25 |
+| 70% | 89.35% | 90.17% | -1.79 ± 0.34 | 89.18% | -2.63 ± 0.35 |
+| 75% | 88.14% | 88.98% | -2.98 ± 0.42 | 88.06% | -3.75 ± 0.42 |
+| 80% | 87.36% | 88.08% | -3.89 ± 0.48 | 87.20% | -4.61 ± 0.46 |
+
+On seeds 17 and 18, the 50% rule gained 1.89 points on the flop and 1.48 on the turn. On seed 19 it gained 2.12 and 2.06 points respectively. River agreement fell by 0.10 and 0.28 points, and no response after a check changed. We therefore limited the change to facing a raise on the flop or turn.
+
+#### Final check on unused decks
+
+We ran the updated advisor on two new seeds. Every planned response matched the rule selected above. The legal sizes and replayed actions matched the original engine in all 40,865 comparisons.
+
+| Format | Seed | Decks | Plans | Legal replies | Original agreement | Updated agreement | Change in points |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Heads-up | 20 | 4,000 | 2,676 | 12,148 | 92.34% | 93.33% | +0.99 ± 0.46 |
+| Six-max, two left | 21 | 10,000 | 6,417 | 28,717 | 92.09% | 93.84% | +1.76 ± 0.35 |
+| Both | | 14,000 | 9,093 | 40,865 | 92.16% | 93.69% | +1.53 ± 0.28 |
+
+Among the 11,216 flop and turn replies where the hero faced a raise and could legally raise again, agreement rose from 85.73% to 91.29%. The updated plan caught 912 raises it previously missed. It also suggested 288 more raises where the engine would call. Across the two final runs that left 624 fewer disagreements.
+
+#### Remaining disagreements
+
+The largest remaining error was a planned fold followed by an engine call (1,563 replies). A follow-up can separate calls justified by implied odds from calls where the opponent’s action changed the range estimate. Start with the same replay method and keep the live decision engine fixed.
