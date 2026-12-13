@@ -38,6 +38,8 @@ With one opponent left, [response plans and fold limits](./docs/STRATEGY_PLAN.md
 
 The advisor [compares expected values for each legal size](./docs/STRATEGY_PLAN.md#ninth-pass-on-two-player-response-plans) with one opponent left. It matched the engine on all **42,422 fresh replies**. Follow the listed response for an exact size. When the general rule has exceptions, the [summary](./docs/STRATEGY_PLAN.md#tenth-pass-on-two-player-summaries) now applies it only to unlisted sizes.
 
+For [unlisted sizes](./docs/STRATEGY_PLAN.md#eleventh-pass-on-unlisted-bets-and-raises), the summary matched the engine on whether to fold in **98.67%** of 100,573 samples. The distinction between calling and raising was less reliable. Where the summary said to call any unlisted size, the engine raised in **79.37%** of samples. These rates give each sampled size equal weight.
+
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 
 | Opponent | How the bot plays | bb/100 (95% CI) |

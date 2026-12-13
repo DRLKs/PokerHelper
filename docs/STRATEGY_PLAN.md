@@ -937,3 +937,50 @@ Two examples show why the exceptions matter.
 
 - On seed 26, deal 12, seat 0 on the flop, the plan re-raises against 248, 297 and 396 but calls 975. The summary now reads “Follow the listed responses. Call any other raise.”
 - On seed 27, deal 7,446, seat 1 on the turn, the plan raises against 297 and folds against 396 and 807. The summary now reads “For unlisted sizes, fold if they bet more than 286 (28.6 BB).”
+
+### Eleventh pass on unlisted bets and raises
+
+The summary predicted whether to fold in 99,234 of 100,573 sampled replies (98.67%). Its call instruction was much less reliable. When it said to call any unlisted bet or raise, the engine always continued but raised 15,514 times out of 19,547 (79.37%). We left play and advice unchanged.
+
+#### Replay method
+
+We used a temporary simulator build of `cba9c75` against regulars with no reads, blinds of 5 and 10 chips, 100 big blind stacks, 12 shards and one rotation per seat. Seed 28 covered 4,000 heads-up decks and seed 29 covered 10,000 six-max decks. We kept postflop plans with two players left. All 475,347 live actions and amounts across 68,000 hands and all 9,143 summaries matched a separate run that replayed the listed sizes.
+
+After applying the hero’s recommendation, we sorted the opponent’s legal whole-chip totals and removed every listed size. We took the first and last remaining sizes and nine equally spaced positions between them, rounding halfway positions up. With 11 or fewer sizes we took them all. For each size we applied the wager to a separate copy of the hand, ran `recommend_with_seed` with the simulator’s seed for that view and checked the action’s legality. An all-in that only matched the wager counted as a call.
+
+Each sampled size counts once. The sample gives large wagers more weight than they may receive in play. These figures measure consistency with the engine. We did not estimate how often the discrepancies arise in real games or what they cost.
+
+#### Across the legal range
+
+For the fold check, we counted a wager above a finite limit as a fold and everything else as a continuation. A finite limit does not specify whether to call or raise below it. We scored the explicit instruction to call any size separately. Margins are 1.96 times the standard error grouped by deck.
+
+| Format | Plans | Sizes | Fold or continue agreement | Raises when told to call |
+|---|---:|---:|---:|---:|
+| Heads-up, seed 28 | 2,571 | 28,281 | 98.20% ± 0.38 | 3,685 of 4,884 (75.45% ± 3.43) |
+| Six-max, two left, seed 29 | 6,572 | 72,292 | 98.85% ± 0.17 | 11,829 of 14,663 (80.67% ± 1.78) |
+
+| Summary rule | Engine folded | Called | Raised | Total |
+|---|---:|---:|---:|---:|
+| Above a finite limit | 71,333 | 0 | 1,338 | 72,671 |
+| At or below a finite limit | 1 | 7,557 | 797 | 8,355 |
+| Call any unlisted size | 0 | 4,033 | 15,514 | 19,547 |
+
+Every continuation above the limit was an all-in raise. The 1,338 raises came from 300 plans. A limit based on the price of calling cannot tell us when raising is worth more than folding.
+
+Most missed raises occurred in hands where a listed response already made an exception to the general rule. In those plans the engine raised against 1,133 of 1,288 unlisted sizes above the limit (87.97%) and against 15,033 of 16,225 sizes covered by “Call any other” (92.65%). In plans without a listed exception, the corresponding rates were 205 of 71,383 (0.29%) and 481 of 3,322 (14.48%).
+
+#### At the limit and one chip on either side
+
+We checked each of the three totals independently for the 7,366 plans with finite limits. We skipped 7,377 totals outside the legal range and 551 already listed. That left 14,170 checks across 5,084 plans. The two samples overlap by 610 replies, which we replayed once and scored separately in each analysis.
+
+| Opponent’s total | Engine folded | Called | Raised | Total |
+|---|---:|---:|---:|---:|
+| One chip below | 0 | 4,293 | 233 | 4,526 |
+| At the limit | 5 | 4,491 | 233 | 4,729 |
+| One chip above | 4,681 | 0 | 234 | 4,915 |
+
+All five folds at the limit came on the river. Calling and folding were both worth zero chips, and the engine requires a positive gain to prefer a call. One chip above the limit, the engine raised all-in 234 times (4.76%). In 232 of the 4,173 plans with all three sizes available, it raised at all three.
+
+On seed 29, deal 264, seat 1 checked the flop. The summary said to fold above 137 chips. The engine called 110, raised all-in to 970 against 136, 137 and 138, and folded against 587. On seed 28, deal 243, seat 0 faced a river raise. The summary said to call any raise. In separate replays, the engine called raises to 531 and 949 but went all-in to 950 against a raise to 601.
+
+The next question is how to show when a raise can beat the usual call or fold. Moving the call limit alone would leave the call-versus-raise disagreements unresolved.
