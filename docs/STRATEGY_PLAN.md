@@ -875,3 +875,26 @@ Agreement rose from 38,955 of 41,472 replies (93.93%) to 40,473 (97.59%). Every 
 All 999 remaining disagreements involved a raise. The advisor planned 673 calls and 10 folds where the engine raised, and 316 raises where it called.
 
 Separately, 257 all-in calls exceeded the summary’s fold limit in both versions (84 heads-up and 173 six-max). The individual responses agreed with the engine in every case. An all-in realizes full equity, while the summary discounts equity out of position when chips remain. The implied-odds change left those cases untouched.
+
+#### Why the plan and the engine disagreed on 999 raises
+
+At `bc94e59`, the advisor used one equity threshold across all sizes that allowed a raise in the same plan. The engine compared the expected value of each candidate raise with the better of calling and folding. It raised only when the gain exceeded 1% of the pot.
+
+We replayed seeds 22 and 23 with a temporary build that recorded both calculations. All 41,472 replies and 476,393 live actions matched the saved runs. In all 32,259 replies where raising was legal, the plan and the engine agreed on the opponent’s range, equity, realization factor before raising, pot and call amount. The 999 disagreements came from 458 plans.
+
+| Reason for disagreement | Heads-up, seed 22 | Six-max, two left, seed 23 | Total |
+|---|---:|---:|---:|
+| Engine raised all-in and needed full equity realization to clear the margin | 148 | 446 | 594 |
+| Engine raised all-in and cleared the margin even at the original realization factor | 15 | 54 | 69 |
+| Engine raised with chips behind | 12 | 8 | 20 |
+| Advisor planned a raise worth no more than a call | 71 | 157 | 228 |
+| Advisor planned a raise whose gain was positive but at most 1% of the pot | 18 | 70 | 88 |
+| Total | 264 | 735 | 999 |
+
+Of the 683 raises the advisor missed, 663 were all-ins. In each of the 594 cases in the first row, the hero was out of position and the only raise the engine considered was all-in. We recalculated its value with 85% realization instead of 100%, holding the size, fold probability and equity when called fixed. None still cleared the margin. In the opposite direction, all 316 calls the advisor would have raised were profitable on price alone.
+
+In 210 plans the engine raised against some sizes and declined to raise against others. Even choosing the better fixed answer separately for each plan would leave at least 217 wrong replies.
+
+For example, on seed 22, deal index 235, seat 1 bet 50 on the flop. At 51.63% realized equity the plan would re-raise against 125, 150 and 200. Against 125 the engine raised to 375, worth 6.63 chips more than calling. Against 150 or 200 the threefold raise exceeded 40% of the 975-chip starting stack and became an all-in. Calling was worth 18.07 and 6.70 chips more, respectively.
+
+The next test should compare raise and call values for each planned size with one opponent left. Keep the 257 all-in summary exceptions separate. In those cases the opponent had already gone all-in and raising was unavailable.
