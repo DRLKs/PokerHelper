@@ -16,15 +16,18 @@ import { observeTable } from '../infrastructure/advisorApi';
 const replaceAt = <T,>(items: T[], index: number, replacement: T): T[] =>
   items.map((item, itemIndex) => (itemIndex === index ? replacement : item));
 
-export const useAdvisor = () => {
+export type AdviceStatus = 'requesting' | 'current' | 'stale';
+
+export const useAdvisor = (opponentRevision: number) => {
   const [draft, setDraft] = useState<TableDraft>(initialDraft);
   const [update, setUpdate] = useState<TableUpdate | null>(null);
-  const [adviceDraft, setAdviceDraft] = useState<TableDraft | null>(null);
+  const [source, setSource] = useState<{ draft: TableDraft; opponentRevision: number } | null>(null);
   const [requesting, setRequesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const snapshotResult = useMemo(() => toSnapshot(draft), [draft]);
-  const adviceMatchesTable = adviceDraft === draft;
+  const current = source?.draft === draft && source.opponentRevision === opponentRevision;
+  const status: AdviceStatus = requesting ? 'requesting' : current ? 'current' : 'stale';
 
   const updateSeat = useCallback((index: SeatIndex, change: Partial<SeatDraft>) => {
     setDraft((current) => ({
@@ -86,13 +89,14 @@ export const useAdvisor = () => {
     setError(null);
     try {
       setUpdate(await observeTable(snapshotResult.snapshot));
-      setAdviceDraft(draft);
+      setSource({ draft, opponentRevision });
     } catch (reason: unknown) {
+      setSource(null);
       setError(String(reason));
     } finally {
       setRequesting(false);
     }
-  }, [draft, snapshotResult]);
+  }, [draft, snapshotResult, opponentRevision]);
 
   return {
     draft,
@@ -109,9 +113,8 @@ export const useAdvisor = () => {
     nextStreet,
     snapshotResult,
     requestAdvice,
-    requesting,
     update,
-    adviceMatchesTable,
+    status,
     error,
   };
 };

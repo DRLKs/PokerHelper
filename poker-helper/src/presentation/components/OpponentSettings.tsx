@@ -3,6 +3,7 @@ import { Population } from '../../domain/advisor';
 
 interface Props {
   population: Population | null;
+  saving: boolean;
   onChangePopulation: (population: Population) => void;
   onForgetOpponents: () => void;
   error: string | null;
@@ -13,7 +14,7 @@ const populations: { value: Population; label: string; hint: string }[] = [
   { value: 'regular', label: 'Regular', hint: 'Tighter players who fold to bets more often' },
 ];
 
-export const OpponentSettings = React.memo<Props>(({ population, onChangePopulation, onForgetOpponents, error }) => {
+export const OpponentSettings = React.memo<Props>(({ population, saving, onChangePopulation, onForgetOpponents, error }) => {
   const [confirmingReset, setConfirmingReset] = useState(false);
 
   return (
@@ -27,7 +28,7 @@ export const OpponentSettings = React.memo<Props>(({ population, onChangePopulat
             type="button"
             role="radio"
             aria-checked={population === option.value}
-            disabled={population === null}
+            disabled={saving || population === null}
             onClick={() => onChangePopulation(option.value)}
             className={`population-option ${population === option.value ? 'population-option-on' : ''}`}
           >
@@ -39,7 +40,7 @@ export const OpponentSettings = React.memo<Props>(({ population, onChangePopulat
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         {!confirmingReset && (
-          <button type="button" className="secondary-button" onClick={() => setConfirmingReset(true)}>
+          <button type="button" className="secondary-button" disabled={saving} onClick={() => setConfirmingReset(true)}>
             Reset opponent stats
           </button>
         )}
@@ -48,6 +49,7 @@ export const OpponentSettings = React.memo<Props>(({ population, onChangePopulat
             <span className="text-xs text-slate-400">Forget every player's stats?</span>
             <button
               type="button"
+              disabled={saving}
               className="secondary-button secondary-button-danger"
               onClick={() => {
                 onForgetOpponents();

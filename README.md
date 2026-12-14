@@ -22,7 +22,29 @@ Manual input is the primary workflow today. Computer vision support is under act
 
 The `poker_sim` crate measures the decision engine by playing it against bots for tens of thousands of hands. Every deck is dealt once per seat with the players rotated, so each player gets every seat's cards and luck largely cancels out. Results are big blinds won per 100 hands (bb/100) with a 95% confidence interval, at six-max with 100 big blind stacks and no rake.
 
-The baseline, with seed 1 and 60,000 hands per matchup:
+The second tuning pass raised the share of hands the engine keeps in an opponent's range after a postflop call from 55% to 75%. Against five regulars, the change gained **3.58 ± 1.22 bb/100** across two fresh seeds (120,000 hands per setting). The [strategy plan](./docs/STRATEGY_PLAN.md#second-tuning-pass-against-the-regular) lists all 20 variants and the regression checks.
+
+The [third tuning pass](./docs/STRATEGY_PLAN.md#third-tuning-pass-on-flop-and-turn-sizes) added a pot-sized bet on wet flops and a 33% bet on turns. Together they gained **1.53 ± 0.90 bb/100** against five regulars on seeds 4 and 5.
+
+The [river sizing sweep](./docs/STRATEGY_PLAN.md#fourth-tuning-pass-on-river-bet-sizes) tested 12 alternatives. None of the six checked on fresh seeds showed a clear gain against regulars, so the engine keeps 50%, 75% and 125% of the pot. Against the calling station, 33%, 75% and 150% gained **23.70 ± 11.47 bb/100** on fresh seeds.
+
+The [postflop all-in sweep](./docs/STRATEGY_PLAN.md#fifth-tuning-pass-on-postflop-all-ins) raised the threshold for automatically going all-in from one third to 40% of the stack at the start of the street. Preflop stays at one third. The change gained **0.95 ± 0.64 bb/100** against regulars on an independent 240,000-hand run. The current seed 1 result is **+33.50 ± 5.30 bb/100** over 60,000 hands.
+
+The [implied-odds sweep](./docs/STRATEGY_PLAN.md#sixth-tuning-pass-on-implied-odds) tested 12 alternatives on 360,000 fresh hands each against regulars. None showed a clear gain. The engine still requires at least four outs and limits the extra chips it needs to win later to 25% of the remaining effective stack.
+
+The [re-raise study](./docs/STRATEGY_PLAN.md#seventh-tuning-pass-on-planned-re-raises) tested a 50% realized equity threshold against one opponent’s raises on the flop and turn. Agreement with the engine rose from **92.16% to 93.69%** over 40,865 replies on fresh decks.
+
+With one opponent left, [response plans and fold limits](./docs/STRATEGY_PLAN.md#eighth-pass-on-implied-odds-in-response-plans) now account for implied odds on the flop and turn. Agreement with the engine rose from **93.93% to 97.59%** across 41,472 fresh replies. All 476,393 actions in the original hands stayed the same.
+
+The advisor [compares expected values for each legal size](./docs/STRATEGY_PLAN.md#ninth-pass-on-two-player-response-plans) with one opponent left. It matched the engine on all **42,422 fresh replies**. Follow the listed response for an exact size. When the general rule has exceptions, the [summary](./docs/STRATEGY_PLAN.md#tenth-pass-on-two-player-summaries) now applies it only to unlisted sizes.
+
+For [unlisted sizes](./docs/STRATEGY_PLAN.md#eleventh-pass-on-unlisted-bets-and-raises), the summary matched the engine on whether to fold in **98.67%** of 100,573 samples. The distinction between calling and raising was less reliable. Where the summary said to call any unlisted size, the engine raised in **79.37%** of samples. These rates give each sampled size equal weight.
+
+In a [follow-up experiment](./docs/STRATEGY_PLAN.md#twelfth-pass-on-evaluating-an-unlisted-amount), evaluating the requested amount matched the engine on all **231,605** distinct wagers across four fresh seeds.
+
+With one opponent left after the flop is dealt, you can [check an exact bet or raise](./docs/STRATEGY_PLAN.md#exact-wager-query) under **If they act**. Enter the opponent’s total chips for this street within the range shown. Click **Get response** or press Enter. For example, if you bet 10 and they raise to 31, enter 31. A call costs 21 more chips. Checking a size leaves the hand and opponent stats unchanged.
+
+The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 
 | Opponent | How the bot plays | bb/100 (95% CI) |
 |---|---|---|
@@ -30,26 +52,29 @@ The baseline, with seed 1 and 60,000 hands per matchup:
 | calling station | calls everything | +1807.5 ± 69.5 |
 | nit | plays one hand in eight, bets only two pair or better | +29.9 ± 5.6 |
 | maniac | raises 70% of hands preflop, bets the pot 70% of the time after | +237.6 ± 38.1 |
+| regular | uses the engine’s preflop charts and requires stronger hands on later streets | +27.7 ± 5.0 |
 | old engine | the app's first decision rule: all-in above 50% equity, otherwise check or fold | +47.1 ± 20.2 |
 | engine | a copy of itself | 0.0 ± 0.0 |
 | engine with reads | a copy that learns opponent statistics during the match | -13.5 ± 3.4 |
 
 What these numbers show:
 
-- The engine beats every exploitable bot, and every interval is clear of zero. The nit is the hardest to beat, because it folds almost everything and only puts money in with strong hands.
+- The engine won against the regular and the nit. Their confidence intervals overlap, so this run gives little reason to rank one as tougher.
 - The mirror match comes out exactly even, which confirms that duplicate dealing removes the luck of the cards.
 - Reading opponents is worth 13.5 bb/100: the version that tracks how each player plays beats the version that does not.
 
-The first tuning pass changed five of the engine's starting values one at a time, four values each: how much of an opponent's range it assumes is left after a call, a bet or a raise, how much equity it expects to realize out of position, and how often it assumes opponents defend against its bets. None of the 20 variants beat the current values, so the engine keeps them:
+The first tuning pass changed five of the engine's starting values one at a time, four values each: how much of an opponent's range it assumes is left after a call, a bet or a raise, how much equity it expects to realize out of position, and how often it assumes opponents defend against its bets. That first pass found no consistent improvement.
 
 - Against the nit, the maniac and the old engine the results barely moved. Those hands are mostly decided preflop or all-in, where these values do not apply.
 - Against the random bot the results moved by up to 25 bb/100 in either direction with no trend. One changed decision changes every hand after it, so this is noise.
 - Assuming opponents defend at minimum defence frequency, instead of calling whenever the price is right, only lowered the results.
 - Assuming a raise keeps 45% of the range instead of 25% won about 20 bb/100 more against the random bot on two seeds, and nothing against the others. The random bot raises with any hand, so this rewards treating raises as weak, which would cost money against people.
 
-These values only matter against opponents who play sensible ranges after the flop, and none of the bots do. The next tuning pass needs a bot that plays like a regular. The full method and the values tried are in [the strategy plan](./docs/STRATEGY_PLAN.md).
+The regular joined the pool after the first tuning pass. It shares the engine’s preflop decisions, so the matchup tests how the two strategies play after the flop.
 
-Run the baseline (about 10 minutes on a 12-thread desktop):
+The [simulator benchmark](./docs/STRATEGY_PLAN.md#simulator-performance) took 7.6 seconds for 60,000 hands against five regulars on six threads. Other opponents take different amounts of time.
+
+Run the full pool with the current settings.
 
 ```bash
 cd poker-helper/src-tauri

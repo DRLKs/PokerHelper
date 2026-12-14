@@ -16,9 +16,9 @@ pub struct Narrowing {
 }
 
 impl Narrowing {
-    /// Starting values, to be tuned by simulation (phase 7 of the plan).
+    /// Default share of made hands kept after a call. See the second sweep in `docs/STRATEGY_PLAN.md`.
     pub const CALL: Narrowing = Narrowing {
-        keep_share: 0.55,
+        keep_share: 0.75,
         draw_weight: 1.0,
     };
     pub const BET: Narrowing = Narrowing {
@@ -165,6 +165,18 @@ mod tests {
         );
         assert_eq!(tenth.range.combo_count(), 1.0);
         assert_eq!(tenth.range.weight(combo("Ah As")), 1.0);
+    }
+
+    #[test]
+    fn a_call_keeps_more_medium_pairs_than_a_bet() {
+        let board = mask("8s 4h 2c");
+        let range: Range = "99+, 77, 66".parse().unwrap();
+        let caller = narrow(&range, board, 0, Narrowing::CALL);
+        let bettor = narrow(&range, board, 0, Narrowing::BET);
+
+        assert_eq!(caller.range.weight(combo("9h 9c")), 1.0);
+        assert_eq!(caller.range.weight(combo("7h 7c")), 0.0);
+        assert_eq!(bettor.range.weight(combo("9h 9c")), 0.0);
     }
 
     #[test]

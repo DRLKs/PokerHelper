@@ -8,6 +8,9 @@ use serde::Serialize;
 use std::fmt;
 
 pub mod report;
+mod wager;
+
+pub use wager::{response_to_wager, WagerError, WagerResponse};
 
 pub use report::{
     ActionValue, Confidence, ConfidenceIssue, ConfidenceLevel, PlannedBet, ResponsePlan,
@@ -141,15 +144,41 @@ pub fn advise_with_seed(
 ) -> Result<Advice, AdviceError> {
     let legal = legal_actions(table, table.hero()).ok_or(AdviceError::HeroCannotAct)?;
     let charts = Charts::embedded()?;
-    let postflop = |street| postflop::advise(table, &legal, charts, street, reads, seed);
-    let mut advice = match table.street() {
-        Street::Preflop => preflop::advise(table, &legal, charts, reads, seed)?,
-        Street::Flop => postflop(PostflopStreet::Flop)?,
-        Street::Turn => postflop(PostflopStreet::Turn)?,
-        Street::River => postflop(PostflopStreet::River)?,
+    let mut advice = match postflop_street(table.street()) {
+        None => preflop::advise(table, &legal, charts, reads, seed)?,
+        Some(street) => postflop::advise(table, &legal, charts, street, reads, seed)?,
     };
     advice.confidence = Confidence::of(table);
     Ok(advice)
+}
+
+/// Returns the same action as [`advise_with_seed`] without evaluating
+/// hypothetical responses to later bets or raises after the flop.
+///
+/// # Errors
+///
+/// Returns an error if the hero cannot act, the charts cannot be loaded,
+/// or equity for the current decision cannot be calculated.
+pub fn recommend_with_seed(
+    table: &TableState,
+    reads: &TableReads,
+    seed: MonteCarloSeed,
+) -> Result<Recommendation, AdviceError> {
+    let legal = legal_actions(table, table.hero()).ok_or(AdviceError::HeroCannotAct)?;
+    let charts = Charts::embedded()?;
+    match postflop_street(table.street()) {
+        None => Ok(preflop::advise(table, &legal, charts, reads, seed)?.recommendation),
+        Some(street) => postflop::decision::recommend(table, &legal, charts, street, reads, seed),
+    }
+}
+
+fn postflop_street(street: Street) -> Option<PostflopStreet> {
+    match street {
+        Street::Preflop => None,
+        Street::Flop => Some(PostflopStreet::Flop),
+        Street::Turn => Some(PostflopStreet::Turn),
+        Street::River => Some(PostflopStreet::River),
+    }
 }
 
 /// What a strategy wants to do, before the table's rules turn it into an
@@ -162,15 +191,22 @@ pub(crate) enum Intent {
     AllIn,
 }
 
-/// Applies the betting rules to `intent`: folding becomes checking when it
-/// is free, a raise is clamped to the legal sizes and becomes all-in when it
-/// would commit the stack, and a raise that is not allowed becomes a call.
+/// Resolves an intent to a legal action using the current street's stack threshold.
 pub(crate) fn recommendation_for(
     intent: Intent,
     legal: &LegalActions,
-    hero: &Seat,
+    table: &TableState,
 ) -> Recommendation {
-    let all_in_total = hero.committed_this_street + hero.stack;
+    resolve_intent(intent, legal, table.hero_seat(), table.street())
+}
+
+fn resolve_intent(
+    intent: Intent,
+    legal: &LegalActions,
+    hero: &Seat,
+    street: Street,
+) -> Recommendation {
+    let all_in_total = hero.stack_at_street_start();
     let call_or_check = || {
         if legal.can_check() {
             Recommendation::Check
@@ -193,7 +229,7 @@ pub(crate) fn recommendation_for(
         },
         (Intent::RaiseTo(target), Some(bounds)) => {
             let total = target.clamp(bounds.min_to, bounds.max_to);
-            if total == bounds.max_to || commits_the_stack(total, hero.stack_at_street_start()) {
+            if total == bounds.max_to || commits_the_stack(street, total, all_in_total) {
                 Recommendation::AllIn {
                     total: bounds.max_to,
                 }
@@ -204,11 +240,13 @@ pub(crate) fn recommendation_for(
     }
 }
 
-/// Whether raising to `raise_to` puts in more than a third of the stack the
-/// player started the street with. Going all-in is then better than keeping
-/// a stack too small to fold.
-pub(crate) fn commits_the_stack(raise_to: Chips, stack_at_street_start: Chips) -> bool {
-    raise_to.0 * 3 > stack_at_street_start.0
+fn commits_the_stack(street: Street, raise_to: Chips, starting_stack: Chips) -> bool {
+    let total = u128::from(raise_to.0);
+    let stack = u128::from(starting_stack.0);
+    match street {
+        Street::Preflop => total * 3 > stack,
+        Street::Flop | Street::Turn | Street::River => total * 5 > stack * 2,
+    }
 }
 
 #[cfg(test)]
@@ -239,11 +277,21 @@ mod tests {
     fn folding_is_a_check_when_it_is_free() {
         let player = hero(198, 2);
         assert_eq!(
-            recommendation_for(Intent::Fold, &legal(0, Some((4, 200))), &player),
+            resolve_intent(
+                Intent::Fold,
+                &legal(0, Some((4, 200))),
+                &player,
+                Street::Preflop
+            ),
             Recommendation::Check
         );
         assert_eq!(
-            recommendation_for(Intent::Fold, &legal(4, Some((10, 200))), &player),
+            resolve_intent(
+                Intent::Fold,
+                &legal(4, Some((10, 200))),
+                &player,
+                Street::Preflop
+            ),
             Recommendation::Fold
         );
     }
@@ -253,16 +301,51 @@ mod tests {
         let deep = hero(200, 0);
         let bounds = legal(2, Some((4, 200)));
         assert_eq!(
-            recommendation_for(Intent::RaiseTo(Chips(5)), &bounds, &deep),
+            resolve_intent(Intent::RaiseTo(Chips(5)), &bounds, &deep, Street::Preflop),
             Recommendation::RaiseTo { total: Chips(5) }
         );
         assert_eq!(
-            recommendation_for(Intent::RaiseTo(Chips(3)), &bounds, &deep),
+            resolve_intent(Intent::RaiseTo(Chips(3)), &bounds, &deep, Street::Preflop),
             Recommendation::RaiseTo { total: Chips(4) }
         );
         assert_eq!(
-            recommendation_for(Intent::RaiseTo(Chips(70)), &bounds, &deep),
+            resolve_intent(Intent::RaiseTo(Chips(70)), &bounds, &deep, Street::Preflop),
             Recommendation::AllIn { total: Chips(200) }
+        );
+    }
+
+    #[test]
+    fn raises_only_go_all_in_above_the_street_threshold() {
+        let player = hero(280, 20);
+        let bounds = legal(20, Some((60, 300)));
+        for (street, threshold) in [
+            (Street::Preflop, 100),
+            (Street::Flop, 120),
+            (Street::Turn, 120),
+            (Street::River, 120),
+        ] {
+            let raise =
+                |total| resolve_intent(Intent::RaiseTo(Chips(total)), &bounds, &player, street);
+            assert_eq!(
+                raise(threshold),
+                Recommendation::RaiseTo {
+                    total: Chips(threshold)
+                }
+            );
+            assert_eq!(
+                raise(threshold + 1),
+                Recommendation::AllIn { total: Chips(300) }
+            );
+        }
+    }
+
+    #[test]
+    fn postflop_commitment_uses_the_minimum_legal_raise() {
+        let player = hero(300, 0);
+        let bounds = legal(65, Some((130, 300)));
+        assert_eq!(
+            resolve_intent(Intent::RaiseTo(Chips(120)), &bounds, &player, Street::Turn),
+            Recommendation::AllIn { total: Chips(300) }
         );
     }
 
@@ -270,11 +353,16 @@ mod tests {
     fn a_raise_that_is_not_allowed_becomes_a_call() {
         let player = hero(100, 0);
         assert_eq!(
-            recommendation_for(Intent::RaiseTo(Chips(30)), &legal(10, None), &player),
+            resolve_intent(
+                Intent::RaiseTo(Chips(30)),
+                &legal(10, None),
+                &player,
+                Street::Preflop
+            ),
             Recommendation::Call { amount: Chips(10) }
         );
         assert_eq!(
-            recommendation_for(Intent::AllIn, &legal(100, None), &player),
+            resolve_intent(Intent::AllIn, &legal(100, None), &player, Street::Preflop),
             Recommendation::AllIn { total: Chips(100) }
         );
     }

@@ -146,6 +146,7 @@ fn main() {
             start_sidecar,
             list_windows,
             advisor_commands::observe_table,
+            advisor_commands::response_to_wager,
             advisor_commands::opponent_population,
             advisor_commands::set_opponent_population,
             advisor_commands::reset_opponents

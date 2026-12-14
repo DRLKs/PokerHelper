@@ -1,8 +1,11 @@
 import { invoke } from '@tauri-apps/api/tauri';
-import { Population, TableSnapshot, TableUpdate } from '../domain/advisor';
+import { Chips, Population, TableSnapshot, TableUpdate, WagerResponse } from '../domain/advisor';
 
 export const observeTable = (snapshot: TableSnapshot): Promise<TableUpdate> =>
   invoke('observe_table', { snapshot });
+
+export const responseToWager = (opponentTotal: Chips): Promise<WagerResponse> =>
+  invoke('response_to_wager', { opponentTotal });
 
 export const fetchOpponentPopulation = (): Promise<Population> => invoke('opponent_population');
 

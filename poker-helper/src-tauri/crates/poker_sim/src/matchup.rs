@@ -210,16 +210,12 @@ mod tests {
     #[test]
     fn duplicate_dealing_cancels_out_between_identical_bots() {
         for format in [TableFormat::HeadsUp, TableFormat::SixMax] {
-            let result = run_match(&config(
-                format,
-                BotKind::CallingStation,
-                BotKind::CallingStation,
-                200,
-            ))
-            .unwrap();
-            assert_eq!(result.hands, 200 * format.seat_count() as u64);
-            assert_eq!(result.big_blinds_per_100.mean, 0.0);
-            assert_eq!(result.big_blinds_per_100.margin_95, Some(0.0));
+            for (bot, deals) in [(BotKind::CallingStation, 200), (BotKind::Regular, 12)] {
+                let result = run_match(&config(format, bot, bot, deals)).unwrap();
+                assert_eq!(result.hands, u64::from(deals) * format.seat_count() as u64);
+                assert_eq!(result.big_blinds_per_100.mean, 0.0);
+                assert_eq!(result.big_blinds_per_100.margin_95, Some(0.0));
+            }
         }
     }
 

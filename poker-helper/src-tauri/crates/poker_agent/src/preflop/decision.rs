@@ -60,7 +60,7 @@ pub fn advise(
         None => deep_stack_plan(&spot)?,
     };
 
-    let recommendation = recommendation_for(plan.intent, legal, table.hero_seat());
+    let recommendation = recommendation_for(plan.intent, legal, table);
     let if_reraised = match recommendation {
         Recommendation::RaiseTo { .. } => plan.if_reraised,
         Recommendation::Fold

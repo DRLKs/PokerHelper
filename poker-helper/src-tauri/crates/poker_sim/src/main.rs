@@ -8,7 +8,7 @@ const USAGE: &str = "usage: poker_sim [--hero BOT] [--bot BOT|all] [--format six
 Plays the hero against a table of one opponent bot and prints the hero's
 win rate in big blinds per 100 hands with a 95% confidence interval.
 
-Bots: random, calling-station, nit, maniac, old-engine, engine, engine-reads.
+Bots: random, calling-station, nit, maniac, regular, old-engine, engine, engine-reads.
 Defaults: --hero engine --bot all --format six-max --deals 2000 --seed 1 --shards 12,
 --threads half of the CPU cores. The engine's own simulations share these threads.";
 

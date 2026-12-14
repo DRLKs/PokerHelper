@@ -1,5 +1,9 @@
+mod regular;
+
+pub use regular::Regular;
+
 use crate::error::SimError;
-use poker_agent::advisor::{advise_with_seed, Recommendation};
+use poker_agent::advisor::{recommend_with_seed, Recommendation};
 use poker_agent::core::card::Card;
 use poker_agent::core::community_cards::CommunityCards;
 use poker_agent::core::hand::Hand;
@@ -47,17 +51,19 @@ pub enum BotKind {
     CallingStation,
     Nit,
     Maniac,
+    Regular,
     OldEngine,
     Engine,
     EngineWithReads,
 }
 
 impl BotKind {
-    pub const ALL: [BotKind; 7] = [
+    pub const ALL: [BotKind; 8] = [
         BotKind::Random,
         BotKind::CallingStation,
         BotKind::Nit,
         BotKind::Maniac,
+        BotKind::Regular,
         BotKind::OldEngine,
         BotKind::Engine,
         BotKind::EngineWithReads,
@@ -69,6 +75,7 @@ impl BotKind {
             BotKind::CallingStation => "calling-station",
             BotKind::Nit => "nit",
             BotKind::Maniac => "maniac",
+            BotKind::Regular => "regular",
             BotKind::OldEngine => "old-engine",
             BotKind::Engine => "engine",
             BotKind::EngineWithReads => "engine-reads",
@@ -82,6 +89,7 @@ impl BotKind {
             BotKind::CallingStation => Box::new(CallingStation),
             BotKind::Nit => Box::new(Nit),
             BotKind::Maniac => Box::new(Maniac::new(seed)),
+            BotKind::Regular => Box::new(Regular),
             BotKind::OldEngine => Box::new(OldEngine),
             BotKind::Engine => Box::new(Engine),
             BotKind::EngineWithReads => Box::new(EngineWithReads::default()),
@@ -369,7 +377,7 @@ pub struct Engine;
 
 impl Player for Engine {
     fn decide(&mut self, view: &TableState) -> Result<Recommendation, SimError> {
-        Ok(advise_with_seed(view, &TableReads::none(), seed_of(view))?.recommendation)
+        recommend_with_seed(view, &TableReads::none(), seed_of(view)).map_err(SimError::from)
     }
 }
 
@@ -383,7 +391,7 @@ pub struct EngineWithReads {
 impl Player for EngineWithReads {
     fn decide(&mut self, view: &TableState) -> Result<Recommendation, SimError> {
         let reads = self.book.reads(&self.players);
-        Ok(advise_with_seed(view, &reads, seed_of(view))?.recommendation)
+        recommend_with_seed(view, &reads, seed_of(view)).map_err(SimError::from)
     }
 
     fn sit_down(&mut self, players: &[PlayerId]) {

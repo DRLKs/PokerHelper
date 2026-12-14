@@ -1,12 +1,14 @@
-import {
+import type {
   Chips,
   ConfidenceIssue,
   PlannedResponse,
   PlayerAction,
   PlayerType,
   RecommendationKind,
+  ResponsePlan,
   SeatIndex,
   SeatStatus,
+  WagerResponse,
 } from '../domain/advisor';
 
 export const seatLabel = (seat: SeatIndex): string => `Seat ${seat + 1}`;
@@ -58,6 +60,31 @@ export const recommendationTone = (kind: RecommendationKind): string => {
       return 'advice-raise';
     case 'all_in':
       return 'advice-all-in';
+  }
+};
+
+export const responsePlanGuidance = (plan: ResponsePlan, reply?: WagerResponse) => {
+  if (!reply) return { kind: 'summary', text: plan.summary, responses: plan.responses } as const;
+
+  return {
+    kind: 'exact',
+    reply,
+    responses: plan.responses.filter((planned) => planned.total !== reply.opponent_total),
+  } as const;
+};
+
+export const describeWagerResponse = ({ recommendation, response }: WagerResponse, bigBlind: Chips): string => {
+  switch (recommendation.kind) {
+    case 'fold':
+      return 'Fold';
+    case 'call':
+      return `Call ${chipsWithBigBlinds(recommendation.amount, bigBlind)}`;
+    case 'raise_to':
+      return `Raise to ${chipsWithBigBlinds(recommendation.total, bigBlind)}`;
+    case 'all_in': {
+      const total = chipsWithBigBlinds(recommendation.total, bigBlind);
+      return response === 'call' ? `Call all-in for a total of ${total}` : `Raise all-in to ${total}`;
+    }
   }
 };
 

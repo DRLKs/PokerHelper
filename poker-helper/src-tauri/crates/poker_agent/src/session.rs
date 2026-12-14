@@ -1,7 +1,10 @@
-use crate::advisor::{advise_with_reads, Advice, AdviceError, ConfidenceIssue};
+use crate::advisor::{
+    advise_with_reads, response_to_wager, Advice, AdviceError, ConfidenceIssue, WagerError,
+    WagerResponse,
+};
 use crate::opponent::{OpponentBook, PlayerId, PlayerProfile};
 use crate::table::{
-    HandTracker, RecordedAction, SeatIndex, SnapshotError, Street, TableError, TableSnapshot,
+    Chips, HandTracker, RecordedAction, SeatIndex, SnapshotError, Street, TableError, TableSnapshot,
 };
 use serde::Serialize;
 use std::fmt;
@@ -81,6 +84,18 @@ impl AdvisorSession {
 
     pub fn book_mut(&mut self) -> &mut OpponentBook {
         &mut self.book
+    }
+
+    /// Rebuilds the response from the last accepted table and current reads
+    /// without recording either hypothetical action.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error before the first observation or when the table,
+    /// requested wager or calculation cannot produce a response.
+    pub fn response_to_wager(&self, opponent_total: Chips) -> Result<WagerResponse, WagerError> {
+        let table = self.tracker.current().ok_or(WagerError::NoTable)?;
+        response_to_wager(table, &self.book.reads(&self.players), opponent_total)
     }
 
     /// Reads one frame of the table, records the previous hand when this one
@@ -171,6 +186,64 @@ mod tests {
     }
 
     const LIMPER: &str = r#"{ "stack": 198, "committed_this_street": 2, "status": "active" }"#;
+
+    fn heads_up_turn() -> TableSnapshot {
+        TableSnapshot::from_json(
+            r#"{
+                "version": 2,
+                "button_seat": 0,
+                "hero_seat": 1,
+                "blinds": {"small": 1, "big": 2},
+                "seats": [
+                    {"stack": 195, "committed_this_street": 0, "status": "active", "name": "Ana"},
+                    {"stack": 195, "committed_this_street": 0, "status": "active"}
+                ],
+                "hero_cards": ["7c", "7s"],
+                "board": ["7h", "7d", "2s", "9c"],
+                "pot": 10
+            }"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn wager_queries_require_a_postflop_observation() {
+        let mut session = AdvisorSession::default();
+        assert_eq!(
+            session.response_to_wager(Chips(10)),
+            Err(WagerError::NoTable)
+        );
+        session.observe(frame(["Ah", "Ad"], LIMPER)).unwrap();
+        assert_eq!(
+            session.response_to_wager(Chips(10)),
+            Err(WagerError::Preflop)
+        );
+    }
+
+    #[test]
+    fn wager_queries_leave_the_last_accepted_table_and_book_intact() {
+        use crate::advisor::PlannedResponse;
+
+        let mut session = AdvisorSession::default();
+        let advice = session.observe(heads_up_turn()).unwrap().advice.unwrap();
+        let original = session.tracker.current().unwrap().clone();
+        let book = session.book().clone();
+        let raise = session.response_to_wager(Chips(194)).unwrap();
+        assert_eq!(raise.after, advice.recommendation);
+        assert_eq!(raise.opponent_total, Chips(194));
+        assert_eq!(raise.response, PlannedResponse::ReRaise);
+        assert_eq!(
+            raise.recommendation,
+            Recommendation::AllIn { total: Chips(195) }
+        );
+        let call = session.response_to_wager(Chips(195)).unwrap();
+        assert_eq!(call.response, PlannedResponse::Call);
+        assert_eq!(call.recommendation, raise.recommendation);
+        assert!(session.response_to_wager(Chips(196)).is_err());
+        assert_eq!(session.response_to_wager(Chips(194)).unwrap(), raise);
+        assert_eq!(session.tracker.current(), Some(&original));
+        assert_eq!(session.book(), &book);
+    }
 
     #[test]
     fn advises_the_hero_and_reads_every_dealt_in_opponent() {
