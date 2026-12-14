@@ -3,6 +3,8 @@ import { Population } from '../domain/advisor';
 import { fetchOpponentPopulation, resetOpponents, saveOpponentPopulation } from '../infrastructure/advisorApi';
 
 export const useOpponentSettings = () => {
+  const [revision, setRevision] = useState(0);
+  const [saving, setSaving] = useState(false);
   const [population, setPopulation] = useState<Population | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -12,24 +14,28 @@ export const useOpponentSettings = () => {
       .catch((reason: unknown) => setError(String(reason)));
   }, []);
 
-  const changePopulation = useCallback(async (next: Population) => {
+  const save = useCallback(async (next: Population | 'reset') => {
+    setSaving(true);
+    setRevision((current) => current + 1);
     setError(null);
     try {
-      await saveOpponentPopulation(next);
-      setPopulation(next);
+      if (next === 'reset') {
+        await resetOpponents();
+      } else {
+        await saveOpponentPopulation(next);
+        setPopulation(next);
+      }
     } catch (reason: unknown) {
       setError(String(reason));
+    } finally {
+      setSaving(false);
     }
   }, []);
 
-  const forgetOpponents = useCallback(async () => {
-    setError(null);
-    try {
-      await resetOpponents();
-    } catch (reason: unknown) {
-      setError(String(reason));
-    }
-  }, []);
+  const changePopulation = useCallback((next: Population) => {
+    if (next !== population || error !== null) return save(next);
+  }, [population, error, save]);
+  const forgetOpponents = useCallback(() => save('reset'), [save]);
 
-  return { population, changePopulation, forgetOpponents, error };
+  return { population, changePopulation, forgetOpponents, revision, saving, error };
 };

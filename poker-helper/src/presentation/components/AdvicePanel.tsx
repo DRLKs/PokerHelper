@@ -1,5 +1,6 @@
 import React from 'react';
-import { ActionValue, Advice, Chips, Confidence, PlannedResponse, ResponsePlan, TableUpdate } from '../../domain/advisor';
+import type { AdviceStatus } from '../../application/useAdvisor';
+import { ActionValue, Chips, Confidence, PlannedResponse, ResponsePlan, TableUpdate } from '../../domain/advisor';
 import {
   chipsWithBigBlinds,
   describeIssue,
@@ -7,10 +8,11 @@ import {
   recommendationTone,
   signedChips,
 } from '../format';
+import { CustomWager } from './CustomWager';
 
 interface Props {
   update: TableUpdate | null;
-  adviceMatchesTable: boolean;
+  status: AdviceStatus;
   bigBlind: Chips;
 }
 
@@ -72,36 +74,44 @@ const EvBreakdown = ({ values }: { values: ActionValue[] }) => (
   </details>
 );
 
-const AdviceView = ({ advice, bigBlind }: { advice: Advice; bigBlind: Chips }) => (
-  <>
-    <div className={`advice-instruction ${recommendationTone(advice.recommendation.kind)}`}>
-      {advice.instruction}
-    </div>
-    <p className="mt-3 text-sm leading-relaxed text-slate-300">{advice.reason}</p>
-    <ConfidenceNotice confidence={advice.confidence} />
-    {advice.response_plan && (
-      <ResponsePlanView
-        plan={advice.response_plan}
-        opponentBets={advice.recommendation.kind === 'check'}
-        bigBlind={bigBlind}
-      />
-    )}
-    {!advice.response_plan && advice.if_reraised && <ReraisePlan response={advice.if_reraised} />}
-    {advice.ev_by_action.length > 0 && <EvBreakdown values={advice.ev_by_action} />}
-  </>
-);
-
-const UpdateBody = ({ update, bigBlind }: { update: TableUpdate; bigBlind: Chips }) => {
-  if (update.advice_error) {
-    return <div className="error-message" role="alert">{update.advice_error}</div>;
+const UpdateBody = ({ update, bigBlind, status }: Props) => {
+  if (status === 'requesting') {
+    return <p className="text-sm text-slate-400">Calculating advice…</p>;
   }
-  if (!update.advice) {
+  if (!update) {
+    return <p className="text-sm text-slate-400">Enter the table and press Get advice.</p>;
+  }
+  const { advice, advice_error } = update;
+  if (advice_error) {
+    return <div className="error-message" role="alert">{advice_error}</div>;
+  }
+  if (!advice) {
     return <p className="text-sm text-slate-400">You have no decision to make right now.</p>;
   }
-  return <AdviceView advice={update.advice} bigBlind={bigBlind} />;
+  return (
+    <>
+      <div className={`advice-instruction ${recommendationTone(advice.recommendation.kind)}`}>
+        {advice.instruction}
+      </div>
+      <p className="mt-3 text-sm leading-relaxed text-slate-300">{advice.reason}</p>
+      <ConfidenceNotice confidence={advice.confidence} />
+      {advice.response_plan && (
+        <ResponsePlanView
+          plan={advice.response_plan}
+          opponentBets={advice.recommendation.kind === 'check'}
+          bigBlind={bigBlind}
+        />
+      )}
+      {status === 'current' && advice.response_plan?.wager_bounds && (
+        <CustomWager action={advice.recommendation} bounds={advice.response_plan.wager_bounds} bigBlind={bigBlind} />
+      )}
+      {!advice.response_plan && advice.if_reraised && <ReraisePlan response={advice.if_reraised} />}
+      {advice.ev_by_action.length > 0 && <EvBreakdown values={advice.ev_by_action} />}
+    </>
+  );
 };
 
-export const AdvicePanel = React.memo<Props>(({ update, adviceMatchesTable, bigBlind }) => (
+export const AdvicePanel = React.memo<Props>(({ update, status, bigBlind }) => (
   <section className="result-panel" aria-live="polite" aria-labelledby="advice-title">
     <div className="flex items-center justify-between gap-3">
       <div>
@@ -111,13 +121,10 @@ export const AdvicePanel = React.memo<Props>(({ update, adviceMatchesTable, bigB
       {update && <span className="street-chip">{update.street}</span>}
     </div>
     <div className="mt-4">
-      {update === null && (
-        <p className="text-sm text-slate-400">Enter the table and press Get advice.</p>
+      {update && status === 'stale' && (
+        <p className="stale-note">This advice is out of date. Press Get advice again.</p>
       )}
-      {update !== null && !adviceMatchesTable && (
-        <p className="stale-note">The table changed since this advice. Press Get advice again.</p>
-      )}
-      {update !== null && <UpdateBody update={update} bigBlind={bigBlind} />}
+      <UpdateBody update={update} bigBlind={bigBlind} status={status} />
       {update?.recorded_a_finished_hand && (
         <p className="mt-4 text-xs text-slate-500">The previous hand was added to the opponent stats.</p>
       )}

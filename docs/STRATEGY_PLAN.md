@@ -1054,7 +1054,7 @@ Across all four seeds the exact calculation matched the engine in all 231,605 re
 
 ### Exact wager query
 
-`AdvisorSession::response_to_wager` uses the last table accepted by `observe` and the current opponent profiles. It rebuilds the hero’s recommendation, applies it to a copy of the table and evaluates the opponent’s exact wager with the same decision code as the listed responses. It leaves the hand history and opponent book intact. The UI does not call it yet.
+`AdvisorSession::response_to_wager` uses the last table accepted by `observe` and the current opponent profiles. It rebuilds the hero’s recommendation, applies it to a copy of the table and evaluates the opponent’s exact wager with the same decision code as the listed responses. It leaves the hand history and opponent book intact.
 
 After `observe_table`, invoke the Tauri command `response_to_wager` with `{"opponentTotal": 31}` to test an opponent’s total commitment of 31 chips on this street. The amount includes chips the opponent has already put in. For example, after a bet of 10 and a raise to 31, a call costs 21 more chips.
 
@@ -1070,6 +1070,16 @@ After `observe_table`, invoke the Tauri command `response_to_wager` with `{"oppo
 `after` identifies the assumed hero action. A call reports the extra chips in `amount`. A raise or all-in reports the hero’s street `total`. Use `response` to distinguish an all-in call (`call`) from an all-in raise (`re_raise`). A fold has no chip amount.
 
 The query requires a postflop decision with exactly one opponent left who can bet after a check or raise after a wager. It rejects totals outside the opponent’s legal bounds and reports those bounds. A check that ends the street, a call, a fold or a hero all-in leaves no wager to evaluate. An unsuccessful observation leaves the last accepted table in place.
+
+#### Checking a size in the advisor
+
+Under **If they act**, enter the opponent’s street total in whole chips and click **Get response** or press Enter. The form accepts listed and unlisted sizes. Typing alone makes no request. Use the exact response for that amount when it differs from the general summary.
+
+Rust supplies the inclusive `response_plan.wager_bounds` from the same legal actions it uses to validate the query. A minimum raise of 20 can be legal even if the first listed raise is 25. When `min_to` equals `max_to`, the opponent has just one legal size. The form stays hidden when the plan or bounds are absent, including multiway pots.
+
+Editing the amount clears the result. A table edit, a change to opponent settings or a reset of opponent stats requires fresh advice. Refreshing advice clears the form even if the table is unchanged. The UI ignores late replies and checks the requested total and the assumed hero action before showing the answer.
+
+Rust tests cover legal bounds and Tauri serialization. From `poker-helper`, run `node --test tests/wager.test.mjs` with Node.js (tested on 26.15) to check input validation, reply matching and amount labels. A separate jsdom run with mocked Tauri replies exercised both submission methods, delayed results and errors, table edits, advice refreshes and opponent settings. The change leaves live decisions and engine settings unchanged.
 
 #### Validation on fresh decks
 

@@ -63,7 +63,20 @@ export interface PlannedBet {
   response: PlannedResponse;
 }
 
+export interface WagerBounds {
+  min_to: Chips;
+  max_to: Chips;
+}
+
+export interface WagerResponse {
+  after: Recommendation;
+  opponent_total: Chips;
+  response: PlannedResponse;
+  recommendation: Extract<Recommendation, { kind: 'fold' | 'call' | 'raise_to' | 'all_in' }>;
+}
+
 export interface ResponsePlan {
+  wager_bounds: WagerBounds | null;
   fold_above: CallLimit;
   responses: PlannedBet[];
   summary: string;

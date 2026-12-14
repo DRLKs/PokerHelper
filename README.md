@@ -42,7 +42,7 @@ For [unlisted sizes](./docs/STRATEGY_PLAN.md#eleventh-pass-on-unlisted-bets-and-
 
 In a [follow-up experiment](./docs/STRATEGY_PLAN.md#twelfth-pass-on-evaluating-an-unlisted-amount), evaluating the requested amount matched the engine on all **231,605** distinct wagers across four fresh seeds.
 
-The [read-only wager query](./docs/STRATEGY_PLAN.md#exact-wager-query) is available through Rust and Tauri. With one opponent left after the flop is dealt, it evaluates a legal bet or raise after the hero’s recommended action. It uses the latest observed table without adding either action to the hand. The UI still shows the standard response plan.
+With one opponent left after the flop is dealt, you can [check an exact bet or raise](./docs/STRATEGY_PLAN.md#exact-wager-query) under **If they act**. Enter the opponent’s total chips for this street within the range shown. Click **Get response** or press Enter. For example, if you bet 10 and they raise to 31, enter 31. A call costs 21 more chips. Checking a size leaves the hand and opponent stats unchanged.
 
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 

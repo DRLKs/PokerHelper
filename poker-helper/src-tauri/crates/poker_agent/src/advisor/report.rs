@@ -1,5 +1,5 @@
 use crate::advisor::{PlannedResponse, Recommendation};
-use crate::math::CallLimit;
+use crate::math::{CallLimit, RaiseBounds};
 use crate::table::{Chips, SeatIndex, Street, TableState};
 use serde::Serialize;
 
@@ -10,6 +10,8 @@ pub struct ResponsePlan {
     /// The summary's call limit in chips committed by the opponent this street.
     /// A specific response can still recommend a raise or an all-in call above it.
     pub fold_above: CallLimit,
+    /// Inclusive opponent street totals for an exact query with one opponent left.
+    pub wager_bounds: Option<RaiseBounds>,
     /// The response to each typical size, smallest first.
     pub responses: Vec<PlannedBet>,
     /// With one opponent, this guidance applies only to unlisted sizes

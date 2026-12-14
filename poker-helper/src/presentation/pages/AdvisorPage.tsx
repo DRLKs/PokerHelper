@@ -15,8 +15,9 @@ import { SeatEditor } from '../components/SeatEditor';
 type CardTarget = 'hand' | 'board';
 
 export const AdvisorPage = () => {
-  const advisor = useAdvisor();
   const opponents = useOpponentSettings();
+  const advisor = useAdvisor(opponents.revision);
+  const requesting = advisor.status === 'requesting';
   const { draft, addHeroCard, addBoardCard } = advisor;
   const [target, setTarget] = useState<CardTarget>('hand');
 
@@ -122,11 +123,11 @@ export const AdvisorPage = () => {
         <button
           type="button"
           onClick={advisor.requestAdvice}
-          disabled={advisor.requesting || advisor.snapshotResult.kind !== 'ready'}
+          disabled={requesting || opponents.saving || advisor.snapshotResult.kind !== 'ready'}
           className="calculate-button"
         >
-          <span>{advisor.requesting ? 'Thinking…' : 'Get advice'}</span>
-          {!advisor.requesting && <span aria-hidden="true">→</span>}
+          <span>{requesting ? 'Thinking…' : 'Get advice'}</span>
+          {!requesting && <span aria-hidden="true">→</span>}
         </button>
         {advisor.snapshotResult.kind === 'incomplete' && (
           <p className="-mt-2 text-center text-xs text-slate-600">{advisor.snapshotResult.problem}</p>
@@ -135,12 +136,13 @@ export const AdvisorPage = () => {
 
         <AdvicePanel
           update={advisor.update}
-          adviceMatchesTable={advisor.adviceMatchesTable}
+          status={advisor.status}
           bigBlind={draft.blinds.big}
         />
         {advisor.update && <HandHistory history={advisor.update.history} />}
         <OpponentSettings
           population={opponents.population}
+          saving={opponents.saving}
           onChangePopulation={opponents.changePopulation}
           onForgetOpponents={opponents.forgetOpponents}
           error={opponents.error}

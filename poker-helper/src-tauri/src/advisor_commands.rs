@@ -194,6 +194,11 @@ mod tests {
         assert!(query().is_err());
         let observation = command_payload("observe_table", heads_up_observation());
         let update = get_ipc_response::<Value>(&window, observation).unwrap();
+        let bounds = &update["advice"]["response_plan"]["wager_bounds"];
+        let bet = update["advice"]["recommendation"]["total"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(bounds, &json!({"min_to": 2 * bet, "max_to": 195}));
         assert_eq!(
             query().unwrap(),
             json!({

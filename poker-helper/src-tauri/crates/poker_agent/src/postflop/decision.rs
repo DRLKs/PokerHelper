@@ -5,7 +5,7 @@ use crate::advisor::{
 };
 use crate::evaluator::fast_eval::CardMask;
 use crate::math::price::{implied_odds_needed, max_callable_bet, required_equity};
-use crate::math::{legal_actions, CallLimit, LegalActions, Probability};
+use crate::math::{legal_actions, CallLimit, LegalActions, Probability, RaiseBounds};
 use crate::opponent::TableReads;
 use crate::postflop::narrowing::{narrow, Narrowing};
 use crate::postflop::opponent_range::estimate_ranges;
@@ -175,6 +175,11 @@ pub(crate) fn response_to_wager(
         response: chosen.line.planned_response(),
         recommendation: chosen.recommendation,
     })
+}
+
+struct PlannedWagers {
+    bounds: Option<RaiseBounds>,
+    responses: Vec<PlannedBet>,
 }
 
 struct Evaluation {
@@ -646,7 +651,7 @@ impl<'a> Spot<'a> {
                 None
             }
         };
-        let Some((mut fold_above, responses)) = plan else {
+        let Some((mut fold_above, wagers)) = plan else {
             return Ok(None);
         };
         if let Some(limit) = self.extended_draw_limit(recommendation, fold_above) {
@@ -657,11 +662,24 @@ impl<'a> Spot<'a> {
                 fold_above,
                 recommendation,
                 self.table.big_blind(),
-                (self.opponents.len() == 1).then_some(responses.as_slice()),
+                (self.opponents.len() == 1).then_some(wagers.responses.as_slice()),
             ),
             fold_above,
-            responses,
+            wager_bounds: wagers.bounds,
+            responses: wagers.responses,
         }))
+    }
+
+    fn opponent_wager_bounds(
+        &self,
+        opponent: &Opponent,
+        hero_total: Chips,
+    ) -> Option<(TableState, RaiseBounds)> {
+        let after_hero = self
+            .table
+            .after_check_or_wager(self.table.hero(), hero_total);
+        let bounds = legal_actions(&after_hero, opponent.index)?.raise?;
+        Some((after_hero, bounds))
     }
 
     fn facing_wager(
@@ -670,11 +688,8 @@ impl<'a> Spot<'a> {
         hero_total: Chips,
         opponent_total: Chips,
     ) -> Result<TableState, WagerError> {
-        let after_hero = self
-            .table
-            .after_check_or_wager(self.table.hero(), hero_total);
-        let bounds = legal_actions(&after_hero, opponent.index)
-            .and_then(|actions| actions.raise)
+        let (after_hero, bounds) = self
+            .opponent_wager_bounds(opponent, hero_total)
             .ok_or(WagerError::NoWager)?;
         if !(bounds.min_to..=bounds.max_to).contains(&opponent_total) {
             return Err(WagerError::InvalidTotal {
@@ -697,7 +712,7 @@ impl<'a> Spot<'a> {
 
     /// Opponents who still act on this street after the hero checks are
     /// assumed to bet with their betting range; the others keep theirs.
-    fn plan_after_check(&self) -> Result<Option<(CallLimit, Vec<PlannedBet>)>, AdviceError> {
+    fn plan_after_check(&self) -> Result<Option<(CallLimit, PlannedWagers)>, AdviceError> {
         let mut anyone_can_bet = false;
         let mut ranges = Vec::with_capacity(self.opponents.len());
         for opponent in &self.opponents {
@@ -723,13 +738,13 @@ impl<'a> Spot<'a> {
             .filter(|&size| size > Chips::ZERO)
             .collect();
         sizes.dedup();
-        let responses = self.planned_responses(Chips::ZERO, sizes, &ranges, equity)?;
+        let wagers = self.planned_responses(Chips::ZERO, sizes, &ranges, equity)?;
         let realized = Probability::saturating(self.realization * equity.fraction());
         let fold_above = match max_callable_bet(self.pot, realized) {
             CallLimit::UpTo(limit) if limit < all_in => CallLimit::UpTo(limit),
             CallLimit::UpTo(_) | CallLimit::AnyBet => CallLimit::AnyBet,
         };
-        Ok(Some((fold_above, responses)))
+        Ok(Some((fold_above, wagers)))
     }
 
     /// Raises to 2.5, 3 and 4 times `total` and all-in, against each
@@ -737,7 +752,7 @@ impl<'a> Spot<'a> {
     fn plan_after_raise(
         &self,
         total: Chips,
-    ) -> Result<Option<(CallLimit, Vec<PlannedBet>)>, AdviceError> {
+    ) -> Result<Option<(CallLimit, PlannedWagers)>, AdviceError> {
         let hero_adds = total.saturating_sub(self.hero.committed_this_street);
         let behind_after_bet = self.hero.stack.saturating_sub(hero_adds);
         let raisers: Vec<&Opponent> = self
@@ -778,14 +793,14 @@ impl<'a> Spot<'a> {
             .collect();
         sizes.sort();
         sizes.dedup();
-        let responses = self.planned_responses(total, sizes, &raising_ranges, equity)?;
+        let wagers = self.planned_responses(total, sizes, &raising_ranges, equity)?;
         let realized = self.realization * equity.fraction();
         let fold_above = match max_callable_raise(total, pot_after_bet, raiser_committed, realized)
         {
             Some(limit) if limit < hero_all_in => CallLimit::UpTo(limit),
             Some(_) | None => CallLimit::AnyBet,
         };
-        Ok(Some((fold_above, responses)))
+        Ok(Some((fold_above, wagers)))
     }
 
     fn narrowed(&self, range: &Range, narrowing: Narrowing) -> Range {
@@ -798,16 +813,18 @@ impl<'a> Spot<'a> {
         mut sizes: Vec<Chips>,
         ranges: &[Range],
         equity: Probability,
-    ) -> Result<Vec<PlannedBet>, AdviceError> {
+    ) -> Result<PlannedWagers, AdviceError> {
         let ([opponent], [range]) = (self.opponents.as_slice(), ranges) else {
-            return Ok(self.multiway_responses(hero_total, sizes, equity));
+            return Ok(PlannedWagers {
+                bounds: None,
+                responses: self.multiway_responses(hero_total, sizes, equity),
+            });
         };
-        let after_hero = self
-            .table
-            .after_check_or_wager(self.table.hero(), hero_total);
-        let Some(bounds) = legal_actions(&after_hero, opponent.index).and_then(|legal| legal.raise)
-        else {
-            return Ok(Vec::new());
+        let Some((after_hero, bounds)) = self.opponent_wager_bounds(opponent, hero_total) else {
+            return Ok(PlannedWagers {
+                bounds: None,
+                responses: Vec::new(),
+            });
         };
         for size in &mut sizes {
             *size = (*size).min(bounds.max_to);
@@ -822,7 +839,10 @@ impl<'a> Spot<'a> {
                 .planned_response();
             responses.push(PlannedBet { total, response });
         }
-        Ok(responses)
+        Ok(PlannedWagers {
+            bounds: Some(bounds),
+            responses,
+        })
     }
 
     fn heads_up_decision(
@@ -1502,6 +1522,8 @@ mod tests {
         let table = three_player_turn();
         let legal = legal_actions(&table, table.hero()).unwrap();
         let spot = turn_spot(&table, &legal);
+        let plan = spot.response_plan(Recommendation::Check).unwrap().unwrap();
+        assert_eq!(plan.wager_bounds, None);
         assert!(spot.draw().is_some());
         assert_eq!(
             spot.extended_draw_limit(Recommendation::Check, CallLimit::UpTo(Chips::ZERO)),
@@ -1635,6 +1657,11 @@ mod tests {
         let checked = check(setup, 1);
         let table = TableState::new(checked.clone()).unwrap();
         let reads = TableReads::none();
+        let plan = advice(checked.clone()).response_plan.unwrap();
+        let bounds = plan.wager_bounds.unwrap();
+        assert_eq!(bounds.min_to, Chips(20));
+        assert_eq!(bounds.max_to, Chips(195));
+        assert!(plan.responses.first().unwrap().total > bounds.min_to);
         let result = response_to_wager(&table, &reads, Chips(31)).unwrap();
         assert_eq!(result.after, Recommendation::BetTo { total: Chips(10) });
         assert_eq!(result.response, PlannedResponse::Call);
@@ -1647,13 +1674,7 @@ mod tests {
         for total in [Chips(19), Chips(196), Chips(u64::MAX)] {
             assert_eq!(
                 response_to_wager(&table, &reads, total),
-                Err(WagerError::InvalidTotal {
-                    total,
-                    bounds: crate::math::RaiseBounds {
-                        min_to: Chips(20),
-                        max_to: Chips(195)
-                    }
-                })
+                Err(WagerError::InvalidTotal { total, bounds })
             );
         }
     }
@@ -1804,7 +1825,11 @@ mod tests {
         assert_eq!(reply.recommendation, Recommendation::Fold);
         let before = advice(setup.clone());
         assert_eq!(before.recommendation, Recommendation::Check);
-        let responses = before.response_plan.unwrap().responses;
+        let plan = before.response_plan.unwrap();
+        let bounds = plan.wager_bounds.unwrap();
+        assert_eq!(bounds.min_to, Chips(1));
+        assert_eq!(bounds.max_to, Chips(1));
+        let responses = plan.responses;
         assert_eq!(responses.len(), 1);
         assert_eq!(responses[0].total, Chips(1));
         assert_eq!(responses[0].response, PlannedResponse::Fold);
