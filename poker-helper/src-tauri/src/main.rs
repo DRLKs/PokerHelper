@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod advisor_commands;
+mod replay;
+mod storage;
 
 use advisor_commands::AdvisorState;
 use tauri::Manager;
@@ -146,6 +148,7 @@ fn main() {
             start_sidecar,
             list_windows,
             advisor_commands::observe_table,
+            advisor_commands::replay_history,
             advisor_commands::response_to_wager,
             advisor_commands::opponent_population,
             advisor_commands::set_opponent_population,

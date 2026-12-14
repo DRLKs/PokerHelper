@@ -3,7 +3,7 @@ use crate::opponent::PlayerId;
 use crate::table::chips::Chips;
 use crate::table::seat::{Seat, SeatIndex};
 use crate::table::state::{Blinds, TableSetup};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Version of the table snapshot that the vision sidecar sends.
@@ -34,7 +34,7 @@ pub const SNAPSHOT_VERSION: u32 = 2;
 /// `pot` holds the chips from earlier streets and antes only; chips in front
 /// of the players this street go in `committed_this_street`. `name` is the
 /// optional screen name of the player in the seat.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TableSnapshot {
     pub version: u32,
     pub button_seat: SeatIndex,
@@ -47,7 +47,7 @@ pub struct TableSnapshot {
     pub pot: Chips,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SnapshotSeat {
     #[serde(flatten)]
     pub seat: Seat,

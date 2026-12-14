@@ -17,14 +17,8 @@ export const CardView: React.FC<Props> = ({ card, onClick }) => {
   const suit = suits[card.suit] ?? suits.s;
   const label = `${card.rank} of ${suit.name}`;
 
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="playing-card group"
-      aria-label={onClick ? `Remove ${label}` : label}
-      title={onClick ? `Remove ${label}` : label}
-    >
+  const face = (
+    <>
       <span className={`card-corner ${suit.color}`}>
         <span>{card.rank}</span>
         <span className="text-[0.72em] leading-none">{suit.symbol}</span>
@@ -32,9 +26,16 @@ export const CardView: React.FC<Props> = ({ card, onClick }) => {
       <span className={`card-suit ${suit.color}`} aria-hidden="true">
         {suit.symbol}
       </span>
-      {onClick && (
-        <span className="card-remove" aria-hidden="true">×</span>
-      )}
+    </>
+  );
+
+  if (!onClick) {
+    return <span className="playing-card" role="img" aria-label={label}>{face}</span>;
+  }
+  return (
+    <button type="button" onClick={onClick} className="playing-card group" aria-label={`Remove ${label}`} title={`Remove ${label}`}>
+      {face}
+      <span className="card-remove" aria-hidden="true">×</span>
     </button>
   );
 };

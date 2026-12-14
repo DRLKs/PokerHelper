@@ -14,9 +14,9 @@ import { SeatEditor } from '../components/SeatEditor';
 
 type CardTarget = 'hand' | 'board';
 
-export const AdvisorPage = () => {
+export const AdvisorPage = ({ onObserved }: { onObserved: () => void }) => {
   const opponents = useOpponentSettings();
-  const advisor = useAdvisor(opponents.revision);
+  const advisor = useAdvisor(opponents.revision, onObserved);
   const requesting = advisor.status === 'requesting';
   const { draft, addHeroCard, addBoardCard } = advisor;
   const [target, setTarget] = useState<CardTarget>('hand');

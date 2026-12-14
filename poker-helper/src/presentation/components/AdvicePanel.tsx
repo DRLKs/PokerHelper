@@ -10,8 +10,8 @@ import {
 import { ResponsePlanView } from './ResponsePlanView';
 
 interface Props {
-  update: TableUpdate | null;
-  status: AdviceStatus;
+  update: Pick<TableUpdate, 'advice' | 'advice_error' | 'street'> & { recorded_a_finished_hand?: boolean } | null;
+  status: AdviceStatus | 'replay';
   bigBlind: Chips;
 }
 
@@ -37,9 +37,9 @@ const ReraisePlan = ({ response }: { response: PlannedResponse }) => (
   </div>
 );
 
-const EvBreakdown = ({ values }: { values: ActionValue[] }) => (
-  <details className="advice-section ev-details">
-    <summary>Compare actions</summary>
+const EvBreakdown = ({ values, replay }: { values: ActionValue[]; replay: boolean }) => (
+  <details className="advice-section ev-details" open={replay}>
+    <summary>{replay ? 'Expected value by action' : 'Compare actions'}</summary>
     <p className="mt-2 text-xs text-slate-500">Chips won from here on compared with folding, best first.</p>
     <ul className="mt-2 space-y-1">
       {values.map((value, index) => (
@@ -64,7 +64,8 @@ const UpdateBody = ({ update, bigBlind, status }: Props) => {
     return <div className="error-message" role="alert">{advice_error}</div>;
   }
   if (!advice) {
-    return <p className="text-sm text-slate-400">You have no decision to make right now.</p>;
+    const message = status === 'replay' ? 'No decision was needed at this step.' : 'You have no decision to make right now.';
+    return <p className="text-sm text-slate-400">{message}</p>;
   }
   return (
     <>
@@ -82,28 +83,35 @@ const UpdateBody = ({ update, bigBlind, status }: Props) => {
         />
       )}
       {!advice.response_plan && advice.if_reraised && <ReraisePlan response={advice.if_reraised} />}
-      {advice.ev_by_action.length > 0 && <EvBreakdown values={advice.ev_by_action} />}
+      {advice.ev_by_action.length > 0 && <EvBreakdown values={advice.ev_by_action} replay={status === 'replay'} />}
+      {status === 'replay' && update.street === 'Preflop' && advice.ev_by_action.length === 0 && (
+        <p className="mt-3 text-xs text-slate-400">Preflop charts give an action without expected values.</p>
+      )}
     </>
   );
 };
 
-export const AdvicePanel = React.memo<Props>(({ update, status, bigBlind }) => (
-  <section className="result-panel" aria-live="polite" aria-labelledby="advice-title">
-    <div className="flex items-center justify-between gap-3">
-      <div>
-        <p className="eyebrow">Advice</p>
-        <h2 id="advice-title" className="mt-1 text-lg font-semibold text-white">What to do</h2>
+export const AdvicePanel = React.memo<Props>(({ update, status, bigBlind }) => {
+  const titleId = React.useId();
+  const replay = status === 'replay';
+  return (
+    <section className="result-panel" aria-live="polite" aria-labelledby={titleId}>
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className="eyebrow">{replay ? 'Replay' : 'Advice'}</p>
+          <h2 id={titleId} className="mt-1 text-lg font-semibold text-white">{replay ? 'Recorded advice' : 'What to do'}</h2>
+        </div>
+        {update && <span className="street-chip">{update.street}</span>}
       </div>
-      {update && <span className="street-chip">{update.street}</span>}
-    </div>
-    <div className="mt-4">
-      {update && status === 'stale' && (
-        <p className="stale-note">This advice is out of date. Press Get advice again.</p>
-      )}
-      <UpdateBody update={update} bigBlind={bigBlind} status={status} />
-      {update?.recorded_a_finished_hand && (
-        <p className="mt-4 text-xs text-slate-500">The previous hand was added to the opponent stats.</p>
-      )}
-    </div>
-  </section>
-));
+      <div className="mt-4">
+        {update && status === 'stale' && (
+          <p className="stale-note">This advice is out of date. Press Get advice again.</p>
+        )}
+        <UpdateBody update={update} bigBlind={bigBlind} status={status} />
+        {!replay && update?.recorded_a_finished_hand && (
+          <p className="mt-4 text-xs text-slate-500">The previous hand was added to the opponent stats.</p>
+        )}
+      </div>
+    </section>
+  );
+});

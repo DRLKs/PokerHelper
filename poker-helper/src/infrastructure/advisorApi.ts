@@ -1,5 +1,8 @@
 import { invoke } from '@tauri-apps/api/tauri';
 import { Chips, Population, TableSnapshot, TableUpdate, WagerResponse } from '../domain/advisor';
+import type { ReplayHistory } from '../domain/replay';
+
+export const fetchReplayHistory = (): Promise<ReplayHistory> => invoke('replay_history');
 
 export const observeTable = (snapshot: TableSnapshot): Promise<TableUpdate> =>
   invoke('observe_table', { snapshot });

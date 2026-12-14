@@ -13,7 +13,7 @@ export interface SnapshotSeat {
   stack: Chips;
   committed_this_street: Chips;
   status: SeatStatus;
-  name?: string;
+  name?: string | null;
 }
 
 export const SNAPSHOT_VERSION = 2;

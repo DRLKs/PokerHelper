@@ -18,6 +18,14 @@ The application calculates estimated equity and, when betting information is ava
 
 Manual input is the primary workflow today. Computer vision support is under active development and is intended to read the same state from an online poker window without moving decision logic into the vision service.
 
+## Replay a hand
+
+Press **Get advice** in the Advisor tab to record a step. Open **Replay**, choose a hand and use **Previous** and **Next** to review the table, actions and advice at each step. After the flop, the panel shows the expected value of each action the advisor compared. Preflop advice comes from charts.
+
+Replay saves the last 20 hands, including the current hand, in `replay.json` in the app’s local data directory. Reopen the app and select **Replay** to review them. The first new observation starts a separate hand. Reviewing saved hands leaves the live table and opponent stats untouched.
+
+The file contains cards and any player names you entered in plain text. To clear saved hands, close the app and remove `replay.json`. See [saved hand replay](./docs/STRATEGY_PLAN.md#saved-hand-replay) for file locations and recovery.
+
 ## How well the engine plays
 
 The `poker_sim` crate measures the decision engine by playing it against bots for tens of thousands of hands. Every deck is dealt once per seat with the players rotated, so each player gets every seat's cards and luck largely cancels out. Results are big blinds won per 100 hands (bb/100) with a 95% confidence interval, at six-max with 100 big blind stacks and no rake.

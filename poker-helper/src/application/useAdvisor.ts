@@ -18,7 +18,7 @@ const replaceAt = <T,>(items: T[], index: number, replacement: T): T[] =>
 
 export type AdviceStatus = 'requesting' | 'current' | 'stale';
 
-export const useAdvisor = (opponentRevision: number) => {
+export const useAdvisor = (opponentRevision: number, onObserved: () => void) => {
   const [draft, setDraft] = useState<TableDraft>(initialDraft);
   const [update, setUpdate] = useState<TableUpdate | null>(null);
   const [source, setSource] = useState<{ draft: TableDraft; opponentRevision: number } | null>(null);
@@ -88,7 +88,9 @@ export const useAdvisor = (opponentRevision: number) => {
     setRequesting(true);
     setError(null);
     try {
-      setUpdate(await observeTable(snapshotResult.snapshot));
+      const observed = await observeTable(snapshotResult.snapshot);
+      onObserved();
+      setUpdate(observed);
       setSource({ draft, opponentRevision });
     } catch (reason: unknown) {
       setSource(null);
@@ -96,7 +98,7 @@ export const useAdvisor = (opponentRevision: number) => {
     } finally {
       setRequesting(false);
     }
-  }, [draft, snapshotResult, opponentRevision]);
+  }, [draft, snapshotResult, opponentRevision, onObserved]);
 
   return {
     draft,
