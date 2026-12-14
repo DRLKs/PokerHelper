@@ -1,14 +1,13 @@
 import React from 'react';
 import type { AdviceStatus } from '../../application/useAdvisor';
-import { ActionValue, Chips, Confidence, PlannedResponse, ResponsePlan, TableUpdate } from '../../domain/advisor';
+import { ActionValue, Chips, Confidence, PlannedResponse, TableUpdate } from '../../domain/advisor';
 import {
-  chipsWithBigBlinds,
   describeIssue,
   plannedResponseLabels,
   recommendationTone,
   signedChips,
 } from '../format';
-import { CustomWager } from './CustomWager';
+import { ResponsePlanView } from './ResponsePlanView';
 
 interface Props {
   update: TableUpdate | null;
@@ -30,27 +29,6 @@ const ConfidenceNotice = ({ confidence }: { confidence: Confidence }) => {
     </div>
   );
 };
-
-const ResponsePlanView = ({ plan, opponentBets, bigBlind }: {
-  plan: ResponsePlan;
-  opponentBets: boolean;
-  bigBlind: Chips;
-}) => (
-  <div className="advice-section">
-    <p className="eyebrow">If they act</p>
-    <p className="mt-2 text-sm font-semibold text-slate-100">{plan.summary}</p>
-    <ul className="mt-3 space-y-1.5">
-      {plan.responses.map((planned, index) => (
-        <li key={index} className="plan-row">
-          <span>{opponentBets ? 'They bet' : 'They raise to'} {chipsWithBigBlinds(planned.total, bigBlind)}</span>
-          <span className={`plan-response plan-response-${planned.response}`}>
-            {plannedResponseLabels[planned.response]}
-          </span>
-        </li>
-      ))}
-    </ul>
-  </div>
-);
 
 const ReraisePlan = ({ response }: { response: PlannedResponse }) => (
   <div className="advice-section">
@@ -98,12 +76,10 @@ const UpdateBody = ({ update, bigBlind, status }: Props) => {
       {advice.response_plan && (
         <ResponsePlanView
           plan={advice.response_plan}
-          opponentBets={advice.recommendation.kind === 'check'}
+          action={advice.recommendation}
+          bounds={status === 'current' ? advice.response_plan.wager_bounds : null}
           bigBlind={bigBlind}
         />
-      )}
-      {status === 'current' && advice.response_plan?.wager_bounds && (
-        <CustomWager action={advice.recommendation} bounds={advice.response_plan.wager_bounds} bigBlind={bigBlind} />
       )}
       {!advice.response_plan && advice.if_reraised && <ReraisePlan response={advice.if_reraised} />}
       {advice.ev_by_action.length > 0 && <EvBreakdown values={advice.ev_by_action} />}

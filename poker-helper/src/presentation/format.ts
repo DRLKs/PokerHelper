@@ -5,6 +5,7 @@ import type {
   PlayerAction,
   PlayerType,
   RecommendationKind,
+  ResponsePlan,
   SeatIndex,
   SeatStatus,
   WagerResponse,
@@ -60,6 +61,16 @@ export const recommendationTone = (kind: RecommendationKind): string => {
     case 'all_in':
       return 'advice-all-in';
   }
+};
+
+export const responsePlanGuidance = (plan: ResponsePlan, reply?: WagerResponse) => {
+  if (!reply) return { kind: 'summary', text: plan.summary, responses: plan.responses } as const;
+
+  return {
+    kind: 'exact',
+    reply,
+    responses: plan.responses.filter((planned) => planned.total !== reply.opponent_total),
+  } as const;
 };
 
 export const describeWagerResponse = ({ recommendation, response }: WagerResponse, bigBlind: Chips): string => {

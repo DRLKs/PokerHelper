@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matchesWager, parseWager } from '../src/domain/wager.ts';
-import { describeWagerResponse } from '../src/presentation/format.ts';
+import { describeWagerResponse, responsePlanGuidance } from '../src/presentation/format.ts';
 
 const bounds = { min_to: 20, max_to: 195 };
 const bet = { kind: 'bet_to', total: 10 };
@@ -52,4 +52,34 @@ test('distinguishes all-in calls from all-in raises', () => {
   assert.equal(describeWagerResponse(allIn, 2), 'Call all-in for a total of 30 (15.0 BB)');
   const raise = { ...call, response: 're_raise', recommendation: { kind: 'all_in', total: 200 } };
   assert.equal(describeWagerResponse(raise, 2), 'Raise all-in to 200 (100.0 BB)');
+});
+
+test('an exact raise replaces the general call rule until the result clears', () => {
+  const plan = {
+    summary: 'Follow the listed responses. Call any other raise.',
+    responses: [{ total: 195, response: 'call' }],
+  };
+  const reply = {
+    after: bet,
+    opponent_total: 194,
+    response: 're_raise',
+    recommendation: { kind: 'all_in', total: 195 },
+  };
+  const exact = responsePlanGuidance(plan, reply);
+  assert.deepEqual(exact, { kind: 'exact', reply, responses: plan.responses });
+  assert.deepEqual(responsePlanGuidance(plan), {
+    kind: 'summary',
+    text: 'Follow the listed responses. Call any other raise.',
+    responses: [{ total: 195, response: 'call' }],
+  });
+});
+
+test('the exact response replaces only the row for the requested total', () => {
+  const plan = {
+    summary: 'Call any bet.',
+    responses: [{ total: 31, response: 'call' }, { total: 45, response: 'call' }],
+  };
+  const exact = responsePlanGuidance(plan, call);
+  assert.deepEqual(exact.responses, [{ total: 45, response: 'call' }]);
+  assert.equal(responsePlanGuidance(plan).responses.length, 2);
 });

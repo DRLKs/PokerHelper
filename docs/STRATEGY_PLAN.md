@@ -1073,11 +1073,11 @@ The query requires a postflop decision with exactly one opponent left who can be
 
 #### Checking a size in the advisor
 
-Under **If they act**, enter the opponent’s street total in whole chips and click **Get response** or press Enter. The form accepts listed and unlisted sizes. Typing alone makes no request. Use the exact response for that amount when it differs from the general summary.
+Under **If they act**, enter the opponent’s street total in whole chips and click **Get response** or press Enter. The form accepts listed and unlisted sizes. Typing alone makes no request. Once the query succeeds, the opponent’s total and the exact response replace the general summary. The list shows only other sizes. Editing the amount restores the summary and the full list.
 
 Rust supplies the inclusive `response_plan.wager_bounds` from the same legal actions it uses to validate the query. A minimum raise of 20 can be legal even if the first listed raise is 25. When `min_to` equals `max_to`, the opponent has just one legal size. The form stays hidden when the plan or bounds are absent, including multiway pots.
 
-Editing the amount clears the result. A table edit, a change to opponent settings or a reset of opponent stats requires fresh advice. Refreshing advice clears the form even if the table is unchanged. The UI ignores late replies and checks the requested total and the assumed hero action before showing the answer.
+A table edit, a change to opponent settings or a reset of opponent stats requires fresh advice. Refreshing advice clears the form even if the table is unchanged. The UI ignores late replies and checks the requested total and the assumed hero action before showing the answer.
 
 Rust tests cover legal bounds and Tauri serialization. From `poker-helper`, run `node --test tests/wager.test.mjs` with Node.js (tested on 26.15) to check input validation, reply matching and amount labels. A separate jsdom run with mocked Tauri replies exercised both submission methods, delayed results and errors, table edits, advice refreshes and opponent settings. The change leaves live decisions and engine settings unchanged.
 
@@ -1087,7 +1087,9 @@ On 2026-12-14 we ran `3f61d17` on Linux with the built frontend embedded in the 
 
 With 7c 7s on 7h 7d 2s 9c, blinds of 1 and 2, a pot of 10 and 195 chips behind each player, the advisor recommended betting 10. The form showed 20 to 195. Clicking **Get response** for 194 returned a raise all-in to 195. Pressing Enter for 195 returned a call all-in for 195 total. Entering 20 returned a raise to 60. The form rejected 196 and cleared the answer on edits. Changing the pot hid the form and marked the advice as stale. A separate flop check rejected 19 against the same minimum of 20.
 
-The summary still said “Call any other raise” beside the exact raise for 194. The exact result agreed with the Rust command test. The UI should make clear which instruction applies to the entered size.
+The summary still said “Call any other raise” beside the exact raise for 194. The exact result agreed with the Rust command test. We changed how the advisor displays the reply and left the Rust decisions unchanged.
+
+We replayed the same hand in the native app after the fix. For 194 the exact raise replaced the call rule, and the 195 row stayed visible. For 195 the app showed the all-in call once and kept the rows for 25, 30 and 40. Editing the amount restored the original plan. Changing the pot removed the custom result and marked the advice as stale.
 
 #### Validation on fresh decks
 
