@@ -10,6 +10,7 @@ import {
   TableDraft,
   toSnapshot,
 } from '../domain/tableDraft';
+import type { ReplayStep } from '../domain/replay';
 import { Card } from '../domain/types';
 import { observeTable } from '../infrastructure/advisorApi';
 
@@ -18,7 +19,7 @@ const replaceAt = <T,>(items: T[], index: number, replacement: T): T[] =>
 
 export type AdviceStatus = 'requesting' | 'current' | 'stale';
 
-export const useAdvisor = (opponentRevision: number) => {
+export const useAdvisor = (opponentRevision: number, recordStep: (step: ReplayStep) => void) => {
   const [draft, setDraft] = useState<TableDraft>(initialDraft);
   const [update, setUpdate] = useState<TableUpdate | null>(null);
   const [source, setSource] = useState<{ draft: TableDraft; opponentRevision: number } | null>(null);
@@ -88,7 +89,9 @@ export const useAdvisor = (opponentRevision: number) => {
     setRequesting(true);
     setError(null);
     try {
-      setUpdate(await observeTable(snapshotResult.snapshot));
+      const observed = await observeTable(snapshotResult.snapshot);
+      recordStep({ table: draft, update: observed });
+      setUpdate(observed);
       setSource({ draft, opponentRevision });
     } catch (reason: unknown) {
       setSource(null);
@@ -96,7 +99,7 @@ export const useAdvisor = (opponentRevision: number) => {
     } finally {
       setRequesting(false);
     }
-  }, [draft, snapshotResult, opponentRevision]);
+  }, [draft, snapshotResult, opponentRevision, recordStep]);
 
   return {
     draft,

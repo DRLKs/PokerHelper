@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useAdvisor } from '../../application/useAdvisor';
 import { useOpponentSettings } from '../../application/useOpponentSettings';
 import { HOLE_CARD_COUNT, MAX_BOARD_CARDS } from '../../domain/tableDraft';
+import type { ReplayStep } from '../../domain/replay';
 import { Card } from '../../domain/types';
 import { AdvicePanel } from '../components/AdvicePanel';
 import { CardSelector } from '../components/CardSelector';
@@ -14,9 +15,9 @@ import { SeatEditor } from '../components/SeatEditor';
 
 type CardTarget = 'hand' | 'board';
 
-export const AdvisorPage = () => {
+export const AdvisorPage = ({ recordStep }: { recordStep: (step: ReplayStep) => void }) => {
   const opponents = useOpponentSettings();
-  const advisor = useAdvisor(opponents.revision);
+  const advisor = useAdvisor(opponents.revision, recordStep);
   const requesting = advisor.status === 'requesting';
   const { draft, addHeroCard, addBoardCard } = advisor;
   const [target, setTarget] = useState<CardTarget>('hand');

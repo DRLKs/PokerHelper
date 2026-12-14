@@ -1,17 +1,21 @@
-import { useState } from 'react';
+import { useReducer, useState } from 'react';
 import { useVision } from '../application/useVision';
+import { recordReplayStep } from '../domain/replay';
 import { AdvisorPage } from './pages/AdvisorPage';
 import { EquityPage } from './pages/EquityPage';
+import { ReplayPage } from './pages/ReplayPage';
 
-type Tab = 'advisor' | 'equity';
+type Tab = 'advisor' | 'equity' | 'replay';
 
 const tabs: { value: Tab; label: string }[] = [
   { value: 'advisor', label: 'Advisor' },
   { value: 'equity', label: 'Equity calculator' },
+  { value: 'replay', label: 'Replay' },
 ];
 
 const App = () => {
   const { visionEnabled, toggleVision, availableWindows, selectedWindow, setSelectedWindow, error } = useVision();
+  const [hands, recordStep] = useReducer(recordReplayStep, []);
   const [tab, setTab] = useState<Tab>('advisor');
 
   return (
@@ -70,8 +74,13 @@ const App = () => {
 
         {error && <div className="error-message mb-5" role="alert">{error}</div>}
 
-        <div role="tabpanel" hidden={tab !== 'advisor'}><AdvisorPage /></div>
+        <div role="tabpanel" hidden={tab !== 'advisor'}>
+          <AdvisorPage recordStep={recordStep} />
+        </div>
         <div role="tabpanel" hidden={tab !== 'equity'}><EquityPage /></div>
+        <div role="tabpanel" hidden={tab !== 'replay'}>
+          <ReplayPage hands={hands} />
+        </div>
 
         <p className="mt-6 text-center text-[11px] leading-relaxed text-slate-600">
           Development build · Results are estimates, not financial advice.

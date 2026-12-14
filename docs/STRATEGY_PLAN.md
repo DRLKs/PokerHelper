@@ -362,13 +362,13 @@ Phase 6 is split in two pull requests. The first, for the backend, is done:
 
 The second pull request, for the UI, is done:
 
-- The app opens on an Advisor tab; the equity calculator is the second tab. Both stay mounted, so switching tabs keeps the table being entered.
+- The app opens on Advisor. Switching between Advisor, Equity calculator and Replay preserves the live table and calculator inputs.
 - The manual table editor has six seats, each with a name, a status (playing, folded, all-in, sitting out, empty), a stack and the bet in front of the player, plus toggles for the dealer and the hero. Blinds, ante, the pot from earlier streets, the hero's cards and the board are entered above the seats.
 - Each press of Get advice sends one frame to `observe_table`, so half-typed values never reach the hand tracker. When the table changes after a frame, the advice is marked as out of date.
 - New hand clears the cards, bets and pot, moves the button to the next player, posts antes and blinds (the button posts the small blind heads-up) and sits out players with no chips. Next street moves the bets into the pot.
 - The advice screen shows the instruction in a colour per action, the reason, a notice when confidence is medium or low with each issue in words, the response plan (or the answer to a raise preflop), a collapsible list of the EV of each compared action, and the actions recorded this hand.
 - Each opponent seat shows the player type, hands seen, VPIP and PFR. A small panel picks the population for unknown players and resets the opponent stats after a confirmation.
-- The replay of past hands is still to do.
+- [Session replay](#session-replay) shows the current hand and up to 19 earlier hands.
 
 Phase 7 (crate `poker_sim`) has the simulator and the bot pool. Tuning is left for later pull requests, each with numbers from before and after.
 
@@ -1105,3 +1105,15 @@ All 160,493 queries matched. The 118,008 unlisted wagers included 103,873 sample
 On a Ryzen 5 5500U with six simulator threads, the release build took a median of 2.39 ms per query and 13.41 ms at the 95th percentile. These timings include rebuilding the current recommendation and evaluating the requested wager. They exclude session locking, profile lookup and Tauri communication. Some tests ran concurrently, so timings are approximate.
 
 Separate tests checked opponent profiles, short all-ins, invalid totals and unchanged session state. A Tauri mock test invoked both commands and checked the serialized result.
+
+### Session replay
+
+The Replay tab keeps up to 20 hands in memory, newest first. Each successful `observe_table` response adds a step with the table submitted to **Get advice** and the update Rust returned. Editing the table while a request is pending leaves that step unchanged. A rejected request adds nothing. If Rust accepted the table but returned no decision or an advice error, the step shows that outcome.
+
+Rust signals a new hand through `recorded_a_finished_hand`. The first accepted update starts hand 1. **New hand** alone changes the draft. The next accepted update for a new hand starts its replay and drops the oldest hand if the limit is reached. Multiple observations on one street remain separate steps.
+
+Replay starts at the latest step. Selecting another hand opens its first step. **Previous** and **Next** move within that hand. A selection stays in place across tab switches. If the selected hand drops out of the last 20, Replay returns to the newest step.
+
+Each step shows the cards, blinds, pot, seats, bets and action history known at the time. The advice panel uses the original recommendation, reason, confidence warnings, response plan and available expected values in chips. Preflop charts supply no EVs. Replay does not submit observations or run wager queries. Hypothetical wagers and unsent edits never become steps. Closing or reloading the window clears the replay.
+
+From `poker-helper`, run `node --test tests/*.test.mjs` to check grouping, retention, navigation and wager guidance. In the native Linux app we reviewed two hands, stepped between preflop and the turn, checked the EV display and confirmed that restarting cleared the list. A separate UI run with mocked Tauri commands checked that replay made no backend calls, preserved a live edit during a pending request and dropped hand 1 when hand 21 arrived.

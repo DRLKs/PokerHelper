@@ -230,7 +230,7 @@ select:focus-visible {
   transition: transform 150ms ease, box-shadow 150ms ease;
 }
 
-.playing-card:hover {
+button.playing-card:hover {
   z-index: 3;
   box-shadow: 0 12px 22px rgba(1, 12, 9, 0.38);
   transform: translateY(-4px);
@@ -992,4 +992,23 @@ select:focus-visible {
 .population-option-on {
   border-color: rgba(101, 205, 164, 0.5);
   background: rgba(29, 103, 75, 0.2);
+}
+
+.replay-table .playing-card,
+.replay-table .card-slot {
+  width: clamp(2.4rem, 8.5vw, 3.8rem);
+}
+
+.replay-table .card-suit {
+  font-size: clamp(1.35rem, 4vw, 2rem);
+}
+
+.replay-table .card-corner {
+  font-size: clamp(0.82rem, 2vw, 1rem);
+}
+
+@media (max-width: 420px) {
+  .tab-button {
+    padding-inline: 0.6rem;
+  }
 }
