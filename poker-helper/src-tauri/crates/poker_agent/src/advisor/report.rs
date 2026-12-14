@@ -1,11 +1,11 @@
 use crate::advisor::{PlannedResponse, Recommendation};
 use crate::math::{CallLimit, RaiseBounds};
 use crate::table::{Chips, SeatIndex, Street, TableState};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// What to do once an opponent acts after the recommended check, bet or
 /// raise, prepared before they act.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResponsePlan {
     /// The summary's call limit in chips committed by the opponent this street.
     /// A specific response can still recommend a raise or an all-in call above it.
@@ -20,7 +20,7 @@ pub struct ResponsePlan {
 }
 
 /// The response to an opponent betting or raising to `total` on the street.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlannedBet {
     pub total: Chips,
     pub response: PlannedResponse,
@@ -28,14 +28,14 @@ pub struct PlannedBet {
 
 /// The expected value of one candidate action, in chips won from now on
 /// compared with folding.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActionValue {
     pub recommendation: Recommendation,
     pub instruction: String,
     pub ev: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfidenceLevel {
     Low,
@@ -44,7 +44,7 @@ pub enum ConfidenceLevel {
 }
 
 /// A reason to trust the advice less.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConfidenceIssue {
     /// An opponent reached the flop with no recorded preflop action, so its
@@ -71,7 +71,7 @@ impl ConfidenceIssue {
 
 /// How far the advice can be trusted: the lowest level of its issues, or
 /// high when there are none.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Confidence {
     pub level: ConfidenceLevel,
     pub issues: Vec<ConfidenceIssue>,

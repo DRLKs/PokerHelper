@@ -22,7 +22,9 @@ Manual input is the primary workflow today. Computer vision support is under act
 
 Press **Get advice** in the Advisor tab to record a step. Open **Replay**, choose a hand and use **Previous** and **Next** to review the table, actions and advice at each step. After the flop, the panel shows the expected value of each action the advisor compared. Preflop advice comes from charts.
 
-Replay keeps the last 20 hands in memory, including the current hand. It leaves the live table and opponent stats untouched. Closing or reloading the app clears the replay.
+Replay saves the last 20 hands, including the current hand, in `replay.json` in the app’s local data directory. Reopen the app and select **Replay** to review them. The first new observation starts a separate hand. Reviewing saved hands leaves the live table and opponent stats untouched.
+
+The file contains cards and any player names you entered in plain text. To clear saved hands, close the app and remove `replay.json`. See [saved hand replay](./docs/STRATEGY_PLAN.md#saved-hand-replay) for file locations and recovery.
 
 ## How well the engine plays
 

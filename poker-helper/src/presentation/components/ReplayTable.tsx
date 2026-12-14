@@ -1,13 +1,19 @@
-import { MAX_BOARD_CARDS, type TableDraft } from '../../domain/tableDraft';
-import type { Card } from '../../domain/types';
+import type { TableSnapshot } from '../../domain/advisor';
+import { MAX_BOARD_CARDS } from '../../domain/tableDraft';
+import type { Card, Rank, Suit } from '../../domain/types';
 import { chipsWithBigBlinds, seatLabel, seatStatusLabels } from '../format';
 import { CardView } from './CardView';
 
-const Cards = ({ label, cards, slots = cards.length }: { label: string; cards: Card[]; slots?: number }) => (
+const parseCard = (code: string): Card => ({
+  rank: (code.startsWith('10') ? 'T' : code[0]) as Rank,
+  suit: code.slice(-1) as Suit,
+});
+
+const Cards = ({ label, cards, slots = cards.length }: { label: string; cards: string[]; slots?: number }) => (
   <div>
     <p className="zone-label">{label}</p>
     <div className="flex gap-1.5">
-      {cards.map((card) => <CardView key={card.rank + card.suit} card={card} />)}
+      {cards.map((code) => <CardView key={code} card={parseCard(code)} />)}
       {Array.from({ length: slots - cards.length }, (_, index) => (
         <span key={index} className="card-slot" aria-hidden="true" />
       ))}
@@ -15,7 +21,7 @@ const Cards = ({ label, cards, slots = cards.length }: { label: string; cards: C
   </div>
 );
 
-const Seats = ({ table }: { table: TableDraft }) => (
+const Seats = ({ table }: { table: TableSnapshot }) => (
   <div className="overflow-x-auto">
     <table className="w-full text-left text-xs tabular-nums text-emerald-50/80" aria-label="Recorded seats">
       <thead>
@@ -29,16 +35,16 @@ const Seats = ({ table }: { table: TableDraft }) => (
       <tbody className="divide-y divide-white/10">
         {table.seats.map((seat, index) => {
           if (seat.status === 'empty') return null;
-          const hero = index === table.heroSeat;
+          const hero = index === table.hero_seat;
           return (
             <tr key={index} className={hero ? 'font-semibold text-emerald-200' : ''}>
               <th scope="row" className="py-2 pr-2 font-medium">
-                {seatLabel(index)}{hero && ' · You'}{index === table.buttonSeat && ' · Dealer'}
-                {seat.name.trim() && <span className="ml-2 break-all font-normal">{seat.name.trim()}</span>}
+                {seatLabel(index)}{hero && ' · You'}{index === table.button_seat && ' · Dealer'}
+                {seat.name && <span className="ml-2 break-all font-normal">{seat.name}</span>}
               </th>
               <td className="whitespace-nowrap">{seatStatusLabels[seat.status]}</td>
               <td className="pl-3 text-right">{seat.stack}</td>
-              <td className="pl-4 text-right">{seat.committed}</td>
+              <td className="pl-4 text-right">{seat.committed_this_street}</td>
             </tr>
           );
         })}
@@ -47,9 +53,9 @@ const Seats = ({ table }: { table: TableDraft }) => (
   </div>
 );
 
-export const ReplayTable = ({ table }: { table: TableDraft }) => {
+export const ReplayTable = ({ table }: { table: TableSnapshot }) => {
   const { blinds, pot, seats } = table;
-  const bets = seats.reduce((sum, seat) => sum + seat.committed, 0);
+  const bets = seats.reduce((sum, seat) => sum + seat.committed_this_street, 0);
   return (
     <section className="table-surface table-surface-compact replay-table" aria-label="Recorded table">
       <div className="relative space-y-5">
@@ -64,7 +70,7 @@ export const ReplayTable = ({ table }: { table: TableDraft }) => {
           </p>
         </div>
         <div className="flex flex-wrap justify-between gap-4">
-          <Cards label="Your hand" cards={table.heroCards} />
+          <Cards label="Your hand" cards={table.hero_cards} />
           <Cards label="Board" cards={table.board} slots={MAX_BOARD_CARDS} />
         </div>
         <Seats table={table} />

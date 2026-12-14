@@ -1,6 +1,5 @@
 import { useReducer, useState } from 'react';
 import { useVision } from '../application/useVision';
-import { recordReplayStep } from '../domain/replay';
 import { AdvisorPage } from './pages/AdvisorPage';
 import { EquityPage } from './pages/EquityPage';
 import { ReplayPage } from './pages/ReplayPage';
@@ -15,7 +14,7 @@ const tabs: { value: Tab; label: string }[] = [
 
 const App = () => {
   const { visionEnabled, toggleVision, availableWindows, selectedWindow, setSelectedWindow, error } = useVision();
-  const [hands, recordStep] = useReducer(recordReplayStep, []);
+  const [revision, onObserved] = useReducer((current: number) => current + 1, 0);
   const [tab, setTab] = useState<Tab>('advisor');
 
   return (
@@ -75,11 +74,11 @@ const App = () => {
         {error && <div className="error-message mb-5" role="alert">{error}</div>}
 
         <div role="tabpanel" hidden={tab !== 'advisor'}>
-          <AdvisorPage recordStep={recordStep} />
+          <AdvisorPage onObserved={onObserved} />
         </div>
         <div role="tabpanel" hidden={tab !== 'equity'}><EquityPage /></div>
         <div role="tabpanel" hidden={tab !== 'replay'}>
-          <ReplayPage hands={hands} />
+          <ReplayPage active={tab === 'replay'} revision={revision} />
         </div>
 
         <p className="mt-6 text-center text-[11px] leading-relaxed text-slate-600">

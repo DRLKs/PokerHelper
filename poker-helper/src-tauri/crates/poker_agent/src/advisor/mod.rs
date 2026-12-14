@@ -4,7 +4,7 @@ use crate::postflop::{self, PostflopStreet};
 use crate::preflop::{self, ChartError, Charts};
 use crate::range::{EquityError, MonteCarloSeed};
 use crate::table::{Chips, Seat, Street, TableState};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub mod report;
@@ -18,7 +18,7 @@ pub use report::{
 
 /// The exact action to take now. Amounts are chips; `total` is the hero's
 /// whole commitment on the street after acting.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Recommendation {
     Fold,
@@ -61,7 +61,7 @@ impl Recommendation {
 }
 
 /// What to do if an opponent raises after the recommended bet or raise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlannedResponse {
     Fold,
@@ -69,7 +69,7 @@ pub enum PlannedResponse {
     ReRaise,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Advice {
     pub recommendation: Recommendation,
     pub instruction: String,

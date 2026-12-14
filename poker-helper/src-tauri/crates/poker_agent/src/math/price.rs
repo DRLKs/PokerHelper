@@ -1,5 +1,5 @@
 use crate::table::Chips;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// A probability or share of the pot between 0 and 1.
@@ -51,7 +51,7 @@ impl fmt::Display for Probability {
 }
 
 /// The largest bet an opponent can make before calling it loses money.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CallLimit {
     AnyBet,
     UpTo(Chips),

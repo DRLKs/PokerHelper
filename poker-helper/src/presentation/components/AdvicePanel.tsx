@@ -10,7 +10,7 @@ import {
 import { ResponsePlanView } from './ResponsePlanView';
 
 interface Props {
-  update: TableUpdate | null;
+  update: Pick<TableUpdate, 'advice' | 'advice_error' | 'street'> & { recorded_a_finished_hand?: boolean } | null;
   status: AdviceStatus | 'replay';
   bigBlind: Chips;
 }

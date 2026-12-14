@@ -1,9 +1,9 @@
 use crate::table::{Chips, PlayerAction, SeatIndex, Street, TableState};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Raise sizes allowed by No-Limit rules, as the total commitment on the
 /// street after raising. `max_to` is all-in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RaiseBounds {
     pub min_to: Chips,
     pub max_to: Chips,

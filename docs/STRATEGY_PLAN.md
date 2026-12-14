@@ -358,7 +358,7 @@ Phase 6 is split in two pull requests. The first, for the backend, is done:
 - `ev_by_action` lists fold, check or call and every bet or raise size the engine compared, best first, in chips. Preflop it is empty because the charts decide.
 - `confidence` is high, medium or low. It drops to medium with three or more players in the pot, and to low when an opponent reached the flop with no recorded preflop action or when the chips on the table stopped adding up between two frames of the same hand.
 - `session::AdvisorSession` holds the hand tracker, the opponent book and who sits in each seat. Each frame returns the advice, the history and each opponent's profile, and records the previous hand when a new one starts.
-- The Tauri commands are `observe_table`, [`response_to_wager`](#exact-wager-query), `opponent_population`, `set_opponent_population` and `reset_opponents`. The app saves opponent stats to `opponents.json` in its data directory after each hand. It renames an unreadable file to `opponents.json.unreadable`.
+- The Tauri commands are `observe_table`, [`replay_history`](#saved-hand-replay), [`response_to_wager`](#exact-wager-query), `opponent_population`, `set_opponent_population` and `reset_opponents`. The app saves opponent stats to `opponents.json` in its data directory after each hand. It renames an unreadable file to `opponents.json.unreadable`.
 
 The second pull request, for the UI, is done:
 
@@ -368,7 +368,7 @@ The second pull request, for the UI, is done:
 - New hand clears the cards, bets and pot, moves the button to the next player, posts antes and blinds (the button posts the small blind heads-up) and sits out players with no chips. Next street moves the bets into the pot.
 - The advice screen shows the instruction in a colour per action, the reason, a notice when confidence is medium or low with each issue in words, the response plan (or the answer to a raise preflop), a collapsible list of the EV of each compared action, and the actions recorded this hand.
 - Each opponent seat shows the player type, hands seen, VPIP and PFR. A small panel picks the population for unknown players and resets the opponent stats after a confirmation.
-- [Session replay](#session-replay) shows the current hand and up to 19 earlier hands.
+- [Saved hand replay](#saved-hand-replay) keeps the last 20 hands across restarts, including the current hand.
 
 Phase 7 (crate `poker_sim`) has the simulator and the bot pool. Tuning is left for later pull requests, each with numbers from before and after.
 
@@ -1106,14 +1106,24 @@ On a Ryzen 5 5500U with six simulator threads, the release build took a median o
 
 Separate tests checked opponent profiles, short all-ins, invalid totals and unchanged session state. A Tauri mock test invoked both commands and checked the serialized result.
 
-### Session replay
+### Saved hand replay
 
-The Replay tab keeps up to 20 hands in memory, newest first. Each successful `observe_table` response adds a step with the table submitted to **Get advice** and the update Rust returned. Editing the table while a request is pending leaves that step unchanged. A rejected request adds nothing. If Rust accepted the table but returned no decision or an advice error, the step shows that outcome.
+Open **Replay** to review the last 20 hands, newest first. The view starts at the latest step. Selecting another hand opens its first step. **Previous** and **Next** move within that hand. A selection stays in place across tab switches. If the selected hand drops out of the last 20, Replay returns to the newest step.
 
-Rust signals a new hand through `recorded_a_finished_hand`. The first accepted update starts hand 1. **New hand** alone changes the draft. The next accepted update for a new hand starts its replay and drops the oldest hand if the limit is reached. Multiple observations on one street remain separate steps.
+Each successful `observe_table` response adds a step with the submitted table and Rust’s original action history, recommendation, reason, confidence warnings, response plan and available expected values in chips. Preflop charts supply no EVs. A step can also record that there was no decision or that the advisor reported an error. Rejected requests, edits made after submission and hypothetical wager queries do not enter that step.
 
-Replay starts at the latest step. Selecting another hand opens its first step. **Previous** and **Next** move within that hand. A selection stays in place across tab switches. If the selected hand drops out of the last 20, Replay returns to the newest step.
+The first accepted observation after launching the app starts a new hand, even if the dealer and hole cards match the last saved hand. After that, `recorded_a_finished_hand` marks the start of each new hand. **New hand** alone changes the draft. Multiple observations on one street remain separate steps. When hand 21 arrives, the whole oldest hand drops out.
 
-Each step shows the cards, blinds, pot, seats, bets and action history known at the time. The advice panel uses the original recommendation, reason, confidence warnings, response plan and available expected values in chips. Preflop charts supply no EVs. Replay does not submit observations or run wager queries. Hypothetical wagers and unsent edits never become steps. Closing or reloading the window clears the replay.
+The Tauri host loads the archive into a replay store separate from the live session and opponent book. The read-only `replay_history` command returns that store. The UI fetches it when Replay first opens and refreshes it after a successful observation. Stepping through hands does not call the engine, restore the live table or change opponent stats.
 
-From `poker-helper`, run `node --test tests/*.test.mjs` to check grouping, retention, navigation and wager guidance. In the native Linux app we reviewed two hands, stepped between preflop and the turn, checked the EV display and confirmed that restarting cleared the list. A separate UI run with mocked Tauri commands checked that replay made no backend calls, preserved a live edit during a pending request and dropped hand 1 when hand 21 arrived.
+#### Storage and recovery
+
+The app writes a versioned, plain-text `replay.json` next to `opponents.json` in Tauri’s app data directory. On Linux the default is `~/.local/share/com.pokerhelper.dev/replay.json` unless `XDG_DATA_HOME` overrides the base directory. The file includes player names, cards, stacks and bets. To erase saved hands, close the app and delete `replay.json`. Resetting opponent stats leaves this file alone.
+
+The host writes a temporary file before replacing the archive. If a write fails, Replay shows a warning and the next observation retries with all retained steps. If the file cannot be read or its format is unsupported, the host leaves it untouched and keeps new steps in memory for that session. To start a new archive, close the app, move the unreadable file elsewhere and reopen the app. Live advice remains available during replay storage errors.
+
+#### Verification
+
+Run `cargo test -p poker-helper -p poker_agent` from `poker-helper/src-tauri` and `node --test tests/*.test.mjs` from `poker-helper`. Tests cover hand boundaries, eviction, invalid files, failed writes, selection and exact restoration of the recorded advice. The host enables `serde_json`’s `float_roundtrip` feature because the default parser changed one EV in the last decimal place during a restart test.
+
+In the native Linux app, we recorded preflop and turn steps, restarted and reviewed both steps with all five turn EVs. Navigation left the file unchanged. Repeating the same initial deal created hand 2 and preserved both steps of hand 1.
