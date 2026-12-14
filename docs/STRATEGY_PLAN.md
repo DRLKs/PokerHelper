@@ -1081,6 +1081,14 @@ Editing the amount clears the result. A table edit, a change to opponent setting
 
 Rust tests cover legal bounds and Tauri serialization. From `poker-helper`, run `node --test tests/wager.test.mjs` with Node.js (tested on 26.15) to check input validation, reply matching and amount labels. A separate jsdom run with mocked Tauri replies exercised both submission methods, delayed results and errors, table edits, advice refreshes and opponent settings. The change leaves live decisions and engine settings unchanged.
 
+#### Native desktop check
+
+On 2026-12-14 we ran `3f61d17` on Linux with the built frontend embedded in the Tauri debug binary. We used an isolated display and a fresh opponent book. WebKitGTK needed temporary copies of libwoff2dec 1.0.2 and libjxl 0.11. The vision sidecar lacked NumPy, so we entered the table manually.
+
+With 7c 7s on 7h 7d 2s 9c, blinds of 1 and 2, a pot of 10 and 195 chips behind each player, the advisor recommended betting 10. The form showed 20 to 195. Clicking **Get response** for 194 returned a raise all-in to 195. Pressing Enter for 195 returned a call all-in for 195 total. Entering 20 returned a raise to 60. The form rejected 196 and cleared the answer on edits. Changing the pot hid the form and marked the advice as stale. A separate flop check rejected 19 against the same minimum of 20.
+
+The summary still said “Call any other raise” beside the exact raise for 194. The exact result agreed with the Rust command test. The UI should make clear which instruction applies to the entered size.
+
 #### Validation on fresh decks
 
 A temporary simulator build tested `advisor::response_to_wager` against regulars without reads, using the [previous sampling method](#eleventh-pass-on-unlisted-bets-and-raises) plus every listed total. For each query, we checked the assumed hero action and opponent total, applied both actions to a separate hand and compared the result with `recommend_with_seed`. We checked the action category and the exact chip amount, including whether an all-in called or raised.
