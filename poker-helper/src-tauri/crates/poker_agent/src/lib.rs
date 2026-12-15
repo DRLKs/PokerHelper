@@ -10,3 +10,4 @@ pub mod probability;
 pub mod range;
 pub mod session;
 pub mod table;
+pub mod vision;

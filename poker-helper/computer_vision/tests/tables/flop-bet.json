@@ -1,0 +1,19 @@
+{
+  "displayed_pot": "163,400",
+  "hero_candidate": null,
+  "board_candidate": ["7h", "3c", "2c"],
+  "call": null,
+  "table": {
+    "button_seat": 3,
+    "hero_seat": null,
+    "collected_pot": "113,400",
+    "seats": [
+      {"stack": "843,900", "bet": "50,000", "evidence": "cards_visible"},
+      {"stack": "1,158,650", "bet": "0", "evidence": "dimmed"},
+      {"stack": "4,662,810", "bet": "0", "evidence": "cards_visible"},
+      {"stack": "2,340,510", "bet": "0", "evidence": "dimmed"},
+      {"stack": "5,916,260", "bet": "0", "evidence": "cards_visible"},
+      {"stack": "836,780", "bet": "0", "evidence": "cards_visible"}
+    ]
+  }
+}

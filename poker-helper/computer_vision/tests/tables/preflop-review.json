@@ -1,0 +1,5 @@
+{
+  "street": "Preflop",
+  "blinds": {"small": 50, "big": 100, "ante": 0},
+  "statuses": ["active", "active", "folded", "active", "active", "folded"]
+}

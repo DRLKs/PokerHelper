@@ -1,148 +1,64 @@
-# Computer Vision Sidecar
+# PokerStars screenshot reader
 
-Módulo de visión por computadora para el agente de poker. Detecta cartas y extrae valores numéricos de la pantalla usando YOLO v8 + EasyOCR.
+The Python sidecar reads visible cards from saved screenshots on CPU. It proposes a board and hero cards, and reads the displayed pot and action amounts in supported English layouts. The desktop advisor still requires manual entry.
 
-## Arquitectura
+## Run locally
 
-```
-computer_vision/
-├── cv_sidecar.py          # Punto de entrada (stdin/stdout JSON)
-├── requirements.txt       # Dependencias
-├── predictor/
-│   ├── __init__.py
-│   ├── CardPredictor.py   # Orquestador principal
-│   └── core/
-│       ├── __init__.py
-│       ├── yolo_detector.py      # Detección de cartas (YOLO v8)
-│       └── number_extractor.py   # Extracción de números (EasyOCR)
-└── RoboFlowDataset/       # Dataset para entrenar YOLO
+Use Python 3.10 or later from this directory. Create a virtual environment with `python -m venv .venv`. Activate it with `source .venv/bin/activate` on Linux or `.venv\Scripts\Activate.ps1` in Windows PowerShell.
+
+```sh
+python -m pip install -r requirements.txt
+python card_reader.py path/to/screenshot.png
 ```
 
-## Tecnología
+The reader accepts a single PNG, JPEG or WebP frame up to 5 MB and 12 megapixels. It looks for white card faces with a rank above a suit symbol in the top left corner. Two-color and four-color suit symbols are supported. A second detector looks for rows of light ranks on solid four-color faces. It assumes red hearts, green clubs, blue diamonds and gray spades. It leaves a row uncertain if it contains neither a blue nor a green face.
 
-| Componente | Tecnología | Propósito |
-|------------|------------|-----------|
-| Detección de cartas | YOLO v8 (ultralytics) | Identificar cartas en pantalla |
-| Extracción de texto | EasyOCR | Leer pot, bets, stacks |
-| Captura de pantalla | mss | Cross-platform, rápido |
-| Ventanas (Linux) | ewmh + python-xlib | Listar/posicionar ventanas |
+The command prints JSON. Each detection has a pixel region measured from the top left of the image, a card such as `Td` for the ten of diamonds, and a template similarity score. Similarity is not a probability. A null card indicates an uncertain match. Missing detections can also mean the reader missed a card.
 
-> **Nota:** Todo optimizado para CPU. No requiere GPU.
+The `board_candidate` field contains three to five distinct, evenly spaced cards in a row or null. A null result does not establish that the hand is preflop. A missing card at either end can make a longer board look shorter. Review the image before using any result.
 
-## Instalación
+The `hero_candidate` field requires two adjacent cards at the bottom center, a visible English Fold button and no conflicting card elsewhere. A different seat arrangement or a missing button can leave this field null.
 
-```bash
-cd computer_vision
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+The `displayed_pot`, `call` and `raise_to` fields preserve the text on screen, including dollar signs, commas and big-blind suffixes. The last two describe the buttons available to the player. They do not record completed actions. The displayed pot can include bets from the current street. Never pass it directly to the advisor as the pot from earlier streets. An unreadable amount returns null.
+
+## Review a six-seat screenshot
+
+The `table` field contains six physical seats clockwise from the top (0). The bottom seat (3) is the hero only when the reader recognizes the hero cards. The reader reports the dealer in `button_seat` and a separate pot label in `collected_pot` when available. It returns a null table if no layout matches or several layouts match.
+
+Each seat has a `stack`, a current `bet` and visual `evidence`. A clear patch of felt at the expected bet location counts as zero. Check the image for obscured text. The evidence can be `cards_visible`, `dimmed`, `occupied` or `unknown`. A dimmed seat needs review because the player may have folded or be sitting out.
+
+With the optional references downloaded, run this example from the computer vision directory.
+
+```sh
+python card_reader.py images/references/preflop.jpg | cargo run -q --manifest-path ../src-tauri/Cargo.toml -p poker_agent --example vision_snapshot -- tests/tables/preflop-review.json
 ```
 
-## Uso
+The [sample review](tests/tables/preflop-review.json) assumes both dimmed players folded, blinds of 50 and 100 chips and no ante. For another hand, supply a separate review with the confirmed street, blinds, ante and six statuses in seat order. Use integer chips or cents for the blinds and ante, matching the display.
 
-El sidecar se comunica via stdin/stdout con JSON:
+Rust subtracts current bets from the displayed pot and checks the result against the separate pot label if present. It prints a version 2 table snapshot only when the readings and review agree. Missing stacks, unknown seats, a missing call price and rounded big-blind amounts block conversion. The example runs offline and leaves the desktop session unchanged.
 
-```bash
-# Ejemplo manual
-echo '{"command": "ping"}' | python cv_sidecar.py
-# {"success": true, "data": {"message": "pong", "version": "3.0.0"}}
-```
+## Sidecar
 
-### Comandos Disponibles
-
-| Comando | Descripción |
-|---------|-------------|
-| `ping` | Health check |
-| `status` | Estado del sidecar (modelo cargado, regiones) |
-| `list_windows` | Listar ventanas disponibles (Linux) |
-| `capture` | Capturar screenshot de ventana/región |
-| `analyze` | Capturar + detectar cartas + extraer números |
-| `analyze_image` | Analizar imagen base64 |
-| `set_regions` | Configurar regiones de interés |
-
-### Ejemplo: Analizar pantalla
+Run `python cv_sidecar.py`. Send one JSON object per line to stdin. Replace the image placeholder with the base64 encoding of the original file bytes.
 
 ```json
-{"command": "analyze", "window_title": "PokerStars"}
+{"type":"read_cards","version":1,"id":"frame-1","image":"BASE64"}
 ```
 
-Respuesta:
-```json
-{
-  "success": true,
-  "data": {
-    "cards": [
-      {"card": "As", "confidence": 0.95, "bbox": [100, 200, 150, 280]},
-      {"card": "Kh", "confidence": 0.92, "bbox": [160, 200, 210, 280]}
-    ],
-    "numbers": [
-      {"value": 1500.0, "region": "pot", "raw_text": "1,500"},
-      {"value": 50.0, "region": "bet", "raw_text": "50"}
-    ]
-  }
-}
+The response echoes the version and ID. A successful read contains `status` set to `ok`, `width`, `height`, `detections` and the candidate fields above. An invalid image or unsupported version returns `status` set to `error` with an error message. This command never calls the poker engine.
+
+The default install includes window listing and capture dependencies. On Linux, window enumeration uses X11. Saved screenshots work without a display server. The old `analyze` and `analyze_image` commands still require the optional predictor and its model files. Use a separate environment with `requirements-legacy.txt` for those commands. The card reader does not load PyTorch, YOLO or EasyOCR.
+
+## Tests and benchmark
+
+```sh
+python -m unittest discover -s tests -v
+python card_bench.py
 ```
 
-## Modelo YOLO
+Run `python fetch_references.py` with curl installed to include the optional online examples in subsequent offline tests. The [vision plan](../../docs/COMPUTER_VISION_PLAN.md) lists sources, checks and benchmark limitations.
 
-El detector espera un modelo YOLO v8 entrenado para detectar las 52 cartas de poker.
+Run `python card_bench.py --rebuild` to replace `card_templates.npz` with median rank and suit masks derived from the training split of [Poker Cards v6](https://universe.roboflow.com/poker-nnnrc/poker-cards-nesyh) by the Roboflow contributor, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The benchmark reports both original and reviewed labels. Neither validation nor test labels enter template generation.
 
-### Clases del modelo (52 cartas)
 
-```
-2c, 2d, 2h, 2s, 3c, 3d, 3h, 3s, 4c, 4d, 4h, 4s,
-5c, 5d, 5h, 5s, 6c, 6d, 6h, 6s, 7c, 7d, 7h, 7s,
-8c, 8d, 8h, 8s, 9c, 9d, 9h, 9s, Tc, Td, Th, Ts,
-Jc, Jd, Jh, Js, Qc, Qd, Qh, Qs, Kc, Kd, Kh, Ks,
-Ac, Ad, Ah, As
-```
-
-### Ubicación del modelo
-
-```
-computer_vision/models/cards.pt
-```
-
-Ver `docs/DATASET_GUIDE.md` para entrenar un modelo personalizado.
-
-## Integración con Tauri
-
-El sidecar es invocado por Rust via `tauri::api::process::Command`:
-
-```rust
-let (rx, child) = Command::new_sidecar("cv_sidecar")?
-    .spawn()?;
-
-// Enviar comando
-child.write(r#"{"command": "analyze"}"#.as_bytes())?;
-
-// Leer respuesta
-let response = rx.recv().await?;
-```
-
-## Desarrollo
-
-```bash
-# Ejecutar tests
-pytest tests/
-
-# Verificar tipos
-mypy predictor/
-
-# Formato
-black predictor/ cv_sidecar.py
-```
-
-## Troubleshooting
-
-### EasyOCR descarga modelos la primera vez
-Es normal. Los modelos se cachean en `~/.EasyOCR/`.
-
-### "No module named 'ewmh'"
-Solo disponible en Linux. En Windows usar `pygetwindow`.
-
-### YOLO muy lento
-Asegúrate de usar la versión `n` (nano) del modelo:
-```python
-model = YOLO("yolov8n.pt")  # Más rápido
-```
+The solid deck reader and numeric OCR use `glyphs.npz`. To regenerate this file, run `python glyph_bank.py` on a machine with the Liberation and DejaVu font files listed in that script. The application uses the bundled masks at runtime.

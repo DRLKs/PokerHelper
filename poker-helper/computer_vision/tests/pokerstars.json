@@ -1,0 +1,212 @@
+[
+  {
+    "file": "preflop.jpg",
+    "source": "https://pokerenergy.net/dark-theme-ps",
+    "url": "https://pokerenergy.net/upload/myyii/images/product_screenshot/catalog_gallery_2169.jpg",
+    "expected": {
+      "seats": 6,
+      "street": "preflop",
+      "board": [],
+      "hero": ["Js", "9d"],
+      "displayed_pot": "350",
+      "earlier_pot": "0",
+      "bets": [
+        "100",
+        "100",
+        "50",
+        "100"
+      ],
+      "call": "50",
+      "raise_to": "2100"
+    },
+    "sha256": "85b6ee78f1b8e68c668d5307a64832632b8f783230e6e85224e323acee13166f",
+    "size": [
+      955,
+      689
+    ]
+  },
+  {
+    "file": "flop-bet.jpg",
+    "source": "https://pokerenergy.net/edu/item/demo-play-ps",
+    "url": "https://pokerenergy.net/images/%D0%B7%D0%B0%D0%B3%D0%BB%D0%B0%D0%B2%D0%BD%D0%B0%D1%8F%2818%29.jpg",
+    "expected": {
+      "seats": 6,
+      "street": "flop",
+      "deck": 4,
+      "board": [
+        "7h",
+        "3c",
+        "2c"
+      ],
+      "displayed_pot": "163,400",
+      "earlier_pot": "113,400",
+      "bets": [
+        "50,000"
+      ]
+    },
+    "sha256": "bcf6fff6a4ab8d48f6ba069435854793540df8f2d180f323e5bda85da256dd0a",
+    "size": [
+      1919,
+      835
+    ]
+  },
+  {
+    "file": "flop-big-blinds.jpg",
+    "source": "https://pokerenergy.net/edu/item/how-buy-chips",
+    "url": "https://pokerenergy.net/images/starscaption5.jpg",
+    "expected": {
+      "seats": 6,
+      "street": "flop",
+      "deck": 4,
+      "board": [
+        "6h",
+        "As",
+        "Ad"
+      ],
+      "hero": [
+        "Qd",
+        "Qh"
+      ],
+      "displayed_pot": "16bb",
+      "call": "6bb",
+      "raise_to": "19bb"
+    },
+    "sha256": "9338aff4d58867fd3dffd14f8911cae80b618e08b591c5da9a64d9a7cda958cc",
+    "size": [
+      828,
+      570
+    ]
+  },
+  {
+    "file": "turn.webp",
+    "source": "https://worldpokerdeals.com/blog/pokerstars-completes-the-migration-to-aurora-tables",
+    "url": "https://cms.worldpokerdeals.com/assets/cac97210-9438-48f8-a649-2509ff0cab28?fit=cover&format=webp&quality=75",
+    "expected": {
+      "seats": 6,
+      "street": "turn",
+      "deck": 4,
+      "board": [
+        "9h",
+        "Ks",
+        "8c",
+        "As"
+      ],
+      "displayed_pot": "$2,395"
+    },
+    "sha256": "892e01ab736e35c8ead8d841ff4c5563892c4ea92060fdd9fa1a61ebaf8fea5d",
+    "size": [
+      750,
+      410
+    ]
+  },
+  {
+    "file": "river-four-color.webp",
+    "source": "https://worldpokerdeals.com/blog/pokerstars-completes-the-migration-to-aurora-tables",
+    "url": "https://cms.worldpokerdeals.com/assets/03fe9f17-664d-45ad-8d49-c952497b4bd2?fit=cover&format=webp&quality=75",
+    "expected": {
+      "seats": 6,
+      "street": "river",
+      "deck": 4,
+      "board": [
+        "9h",
+        "8c",
+        "6h",
+        "9c",
+        "7c"
+      ],
+      "displayed_pot": "$3,795"
+    },
+    "sha256": "53c412abadf07a4e5daecff025ba7b08fae3e8038b0b49be3ea53d90034b335c",
+    "size": [
+      750,
+      408
+    ]
+  },
+  {
+    "file": "river-two-color.png",
+    "source": "https://pokerfuse.com/online-poker/united-states/",
+    "url": "https://pokerfuse.com/site_media/media/uploads/galleries/us-online-poker/110%20Lively%20Cash%20Game%20Action%20at%20PokerStars.png",
+    "expected": {
+      "seats": 6,
+      "street": "river",
+      "deck": 2,
+      "board": [
+        "4s",
+        "6d",
+        "Kh",
+        "6h",
+        "5s"
+      ],
+      "displayed_pot": "$82"
+    },
+    "sha256": "1964b0b3028bee40220dd04c39603b7377d8235356981436f0c9fa69497dd467",
+    "size": [
+      1005,
+      758
+    ]
+  },
+  {
+    "file": "heads-up-all-in.jpg",
+    "source": "https://www.poker-tastic.com/category/triple-shootout/",
+    "url": "https://www.poker-tastic.com/images/grrrr_01052008.jpg",
+    "expected": {
+      "seats": 2,
+      "street": "river",
+      "deck": 4,
+      "board": [
+        "2c",
+        "7h",
+        "2d",
+        "7s",
+        "Kh"
+      ],
+      "displayed_pot": "$1,680",
+      "all_in": true,
+      "format": "legacy tournament"
+    },
+    "sha256": "703aaad5132dd371b9e4299bdc7e3c4763640bab1f6b783a809262260c2b9fca",
+    "size": [
+      815,
+      587
+    ]
+  },
+  {
+    "file": "web-stakes.webp",
+    "source": "https://www.pokerstars.com/poker/learn/news/web-poker/",
+    "url": "https://pokerstarslearn.com/wp-content/uploads/2025/07/web-poker-cash.webp",
+    "expected": {
+      "reject": "lobby"
+    },
+    "sha256": "e1d3df33c6e2866a22774ef5c5c09f1b0e8f0ec659609aaebf174a5dde21e309",
+    "size": [
+      750,
+      422
+    ]
+  },
+  {
+    "file": "web-lobby.webp",
+    "source": "https://www.pokerstars.com/poker/learn/news/web-poker/",
+    "url": "https://pokerstarslearn.com/wp-content/uploads/2025/07/web-poker-com.webp",
+    "expected": {
+      "reject": "lobby"
+    },
+    "sha256": "08672a70ed01ad4d243b4dcf9b22e1a00d3b4b0a6151b7f49015b86baec08e0d",
+    "size": [
+      750,
+      422
+    ]
+  },
+  {
+    "file": "deck-ad.png",
+    "source": "https://www.pokerstars.com/poker/learn/news/try-it-out-new-dark-chips-and-kick-off-deck-design-now-available/",
+    "url": "https://pokerstarslearn.com/wp-content/uploads/2022/03/dark_chips_new_cards-copy.png",
+    "expected": {
+      "reject": "advertisement"
+    },
+    "sha256": "7225612eac15f338a606e5cb341eb7cd6f90a3b3ddb2e62e046dc0a19ce7d401",
+    "size": [
+      768,
+      512
+    ]
+  }
+]
