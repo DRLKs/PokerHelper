@@ -134,4 +134,12 @@ The [offline example](../poker-helper/computer_vision/README.md#review-a-six-sea
 
 On Linux, 30 calls to `analyze_cards` took 75.0 ms at the median and 100.3 ms at the 95th percentile. The run cycled through the three original JPEGs ten times after one warm-up per image. It included decoding, card detection, text and seat recognition. It excluded file reads, capture, JSON transport and Rust validation.
 
-The desktop editor still needs a review screen for imported data. Other open work includes finding the table inside a larger screenshot, reading empty seats and heads-up layouts, testing browser gameplay and running the reader on Windows. The example does not submit hands to the advisor.
+## Finding a table inside a screenshot
+
+The [locator](../poker-helper/computer_vision/table_locator.py) groups green text and uses a pair of stacks on the same row to estimate the table scale and position. At least four stack positions and two nearby edges must match. The reader checks the crop for cards, amounts and seats, then translates card coordinates back to the full screenshot. Two distinct table locations trigger an error. When no region matches, the reader still checks the full image for cards and amounts and leaves seat data unset.
+
+The Windows [river example](../poker-helper/computer_vision/tests/tables/river-two-color.json) shows a cash table over the lobby. The reader found a 955 by 689 region at (19, 61), read six dollar stacks, identified the dealer at seat 2 and returned the five board cards and $82 pot. The bottom seat shows green felt above the player name. Checking for a change in color above each card back prevents that felt from counting as cards.
+
+All four supported screenshots kept the same readings and card coordinates after accounting for the offset in three test backgrounds (white, dark gray and a resized lobby image). These are synthetic desktop tests. They do not establish browser gameplay support. Resizing can still leave fields unreadable. With the locator enabled, the same 30-call Linux benchmark took 81.1 ms at the median and 116.0 ms at the 95th percentile.
+
+The desktop editor still needs a review screen for imported data. Other open work includes reading empty seats and heads-up layouts, testing browser gameplay and running the reader on Windows. The example does not submit hands to the advisor.

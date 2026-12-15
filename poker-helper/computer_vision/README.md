@@ -15,6 +15,8 @@ The reader accepts a single PNG, JPEG or WebP frame up to 5 MB and 12 megapixels
 
 The command prints JSON. Each detection has a pixel region measured from the top left of the image, a card such as `Td` for the ten of diamonds, and a template similarity score. Similarity is not a probability. A null card indicates an uncertain match. Missing detections can also mean the reader missed a card.
 
+Include one complete table. The reader looks for rows of green stack amounts and nearby window edges. When it locates a supported layout, `table_region` gives the estimated crop as `x`, `y`, `width` and `height` in original screenshot pixels. Card coordinates and the top-level dimensions also refer to the original screenshot. The reader rejects two separately located tables. If it cannot locate a table, both `table_region` and `table` are null. It still checks the full image for cards and amounts.
+
 The `board_candidate` field contains three to five distinct, evenly spaced cards in a row or null. A null result does not establish that the hand is preflop. A missing card at either end can make a longer board look shorter. Review the image before using any result.
 
 The `hero_candidate` field requires two adjacent cards at the bottom center, a visible English Fold button and no conflicting card elsewhere. A different seat arrangement or a missing button can leave this field null.

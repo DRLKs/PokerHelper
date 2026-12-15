@@ -11,6 +11,7 @@ from card_types import RANKS, SUITS, Detection, Region
 from screenshot import decode_screenshot
 from seat_reader import table_observation
 from solid_cards import solid_cards
+from table_locator import locate_table
 from table_text import button_amount, displayed_pot, fold_visible
 
 TEMPLATES = Path(__file__).with_name("card_templates.npz")
@@ -233,22 +234,36 @@ def hero_candidate(
     return [first.card, second.card]
 
 
+def screenshot_detection(item: Detection, table: Region | None) -> dict:
+    result = asdict(item)
+    if table is not None:
+        result["region"]["x"] += table.x
+        result["region"]["y"] += table.y
+    return result
+
+
 def analyze_cards(data: bytes) -> dict:
     image = decode_screenshot(data)
     pixels = np.asarray(image)
+    region = locate_table(pixels)
+    if region is not None:
+        pixels = pixels[
+            region.y : region.y + region.height, region.x : region.x + region.width
+        ]
     detections = detect_cards(pixels)
     fold = fold_visible(pixels)
-    hero = hero_candidate(detections, image.size, fold)
+    hero = hero_candidate(detections, (pixels.shape[1], pixels.shape[0]), fold)
     return {
         "width": image.width,
         "height": image.height,
         "board_candidate": board_candidate(detections),
         "hero_candidate": hero,
-        "table": table_observation(pixels, hero is not None),
+        "table_region": asdict(region) if region else None,
+        "table": table_observation(pixels, hero is not None) if region else None,
         "displayed_pot": displayed_pot(pixels),
         "call": button_amount(pixels, 0.69, 0.81, "Call") if fold else None,
         "raise_to": button_amount(pixels, 0.85, 0.98, "RaiseTo") if fold else None,
-        "detections": [asdict(item) for item in detections],
+        "detections": [screenshot_detection(item, region) for item in detections],
     }
 
 

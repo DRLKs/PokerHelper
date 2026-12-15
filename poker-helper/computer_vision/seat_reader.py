@@ -131,6 +131,9 @@ def covered_cards(pixels: np.ndarray, point: Point, height: int) -> bool:
         color = np.median(patch, axis=(0, 1))
         if max(color) - min(color) < 26 or max(color) < 75:
             return False
+        above = crop(pixels, (center[0], center[1] - height * 2), height, height // 2)
+        if np.max(np.abs(color - np.median(above, axis=(0, 1)))) < 30:
+            return False
     return True
 
 

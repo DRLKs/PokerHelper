@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import unittest
+from io import BytesIO
 from pathlib import Path
 
 import cv2
@@ -22,11 +23,23 @@ from card_reader import (
 from glyph_bank import patterns
 from screenshot import decode_screenshot
 from seat_reader import table_observation
+from table_locator import locate_table
 from table_text import consensus, displayed_pot, read_amount
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCES = ROOT / "images" / "references"
 CASES = json.loads((ROOT / "tests/pokerstars.json").read_text(encoding="utf-8"))
+
+
+def reference_data(case):
+    data = (REFERENCES / case["file"]).read_bytes()
+    if hashlib.sha256(data).hexdigest() != case["sha256"]:
+        raise ValueError(f"Unexpected reference image {case['file']}")
+    return data
+
+
+def table_fixture(filename):
+    return ROOT / "tests/tables" / Path(filename).with_suffix(".json")
 
 
 def face(x, card):
@@ -152,8 +165,7 @@ class ReaderTests(unittest.TestCase):
     def test_reference_observations(self):
         for case in CASES:
             with self.subTest(file=case["file"]):
-                data = (REFERENCES / case["file"]).read_bytes()
-                self.assertEqual(hashlib.sha256(data).hexdigest(), case["sha256"])
+                data = reference_data(case)
                 result = analyze_cards(data)
                 expected = case["expected"]
                 self.assertEqual(
@@ -167,9 +179,7 @@ class ReaderTests(unittest.TestCase):
                         else expected.get(key)
                     )
                     self.assertEqual(result[key], target)
-                fixture = (
-                    ROOT / "tests/tables" / Path(case["file"]).with_suffix(".json")
-                )
+                fixture = table_fixture(case["file"])
                 if fixture.exists():
                     fields = json.loads(fixture.read_text(encoding="utf-8"))
                     self.assertEqual({key: result[key] for key in fields}, fields)
@@ -179,11 +189,42 @@ class ReaderTests(unittest.TestCase):
                     self.assertFalse(any(item["card"] for item in result["detections"]))
 
     @unittest.skipUnless(REFERENCES.exists(), "Local reference images unavailable")
+    def test_embedded_tables_preserve_fields_and_translate_card_coordinates(self):
+        lobby = next(case for case in CASES if case["file"] == "web-lobby.webp")
+        desktop = decode_screenshot(reference_data(lobby))
+        for case in CASES:
+            if not table_fixture(case["file"]).exists():
+                continue
+            with self.subTest(file=case["file"]):
+                data = reference_data(case)
+                expected = analyze_cards(data)
+                screenshot = decode_screenshot(data)
+                expected["width"] += 407
+                expected["height"] += 170
+                regions = [item["region"] for item in expected["detections"]]
+                for region in [expected["table_region"], *regions]:
+                    region["x"] += 117
+                    region["y"] += 129
+                background = desktop.resize((expected["width"], expected["height"]))
+                background.paste(screenshot, (117, 129))
+                for framed in (
+                    background,
+                    ImageOps.expand(
+                        screenshot, border=(117, 129, 290, 41), fill="white"
+                    ),
+                    ImageOps.expand(
+                        screenshot, border=(117, 129, 290, 41), fill="#202020"
+                    ),
+                ):
+                    buffer = BytesIO()
+                    framed.save(buffer, format="PNG")
+                    self.assertEqual(analyze_cards(buffer.getvalue()), expected)
+
+    @unittest.skipUnless(REFERENCES.exists(), "Local reference images unavailable")
     def test_resized_table_and_blurred_pot_preserve_values_or_return_unknown(self):
         for case in CASES:
             with self.subTest(file=case["file"]):
-                data = (REFERENCES / case["file"]).read_bytes()
-                self.assertEqual(hashlib.sha256(data).hexdigest(), case["sha256"])
+                data = reference_data(case)
                 image = decode_screenshot(data)
                 expected = case["expected"].get("displayed_pot")
                 for scale in (0.75, 1.25, 1.5):
@@ -192,16 +233,28 @@ class ReaderTests(unittest.TestCase):
                     )
                     pixels = np.asarray(resized)
                     self.assertIn(displayed_pot(pixels), (None, expected))
-                    table = table_observation(
-                        pixels, bool(case["expected"].get("hero"))
+                    self.check_seats(pixels, case)
+                    framed = np.pad(
+                        pixels, ((83, 27), (51, 210), (0, 0)), constant_values=32
                     )
-                    if table is not None:
-                        self.assert_table_readings(case["file"], table)
+                    region = locate_table(framed)
+                    if region is None:
+                        continue
+                    self.check_seats(
+                        framed[
+                            region.y : region.y + region.height,
+                            region.x : region.x + region.width,
+                        ],
+                        case,
+                    )
                 blurred = cv2.GaussianBlur(np.asarray(image), (0, 0), 2)
                 self.assertIn(displayed_pot(blurred), (None, expected))
 
-    def assert_table_readings(self, filename, table):
-        fixture = ROOT / "tests/tables" / Path(filename).with_suffix(".json")
+    def check_seats(self, pixels, case):
+        table = table_observation(pixels, bool(case["expected"].get("hero")))
+        if table is None:
+            return
+        fixture = table_fixture(case["file"])
         expected = json.loads(fixture.read_text(encoding="utf-8"))["table"]
         for key in ("button_seat", "hero_seat", "collected_pot"):
             self.assertIn(table[key], (None, expected[key]))
