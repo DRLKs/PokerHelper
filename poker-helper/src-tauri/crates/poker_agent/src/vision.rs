@@ -2,9 +2,9 @@ use crate::table::{
     snapshot::SNAPSHOT_VERSION, Blinds, Chips, Position, Seat, SeatIndex, SeatStatus, SnapshotSeat,
     Street, TableSnapshot, TableState,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Observation {
     table: Option<SixSeatTable>,
     hero_candidate: Option<[String; 2]>,
@@ -13,7 +13,7 @@ pub struct Observation {
     call: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct SixSeatTable {
     seats: [SeatReading; 6],
     hero_seat: Option<SeatIndex>,
@@ -21,14 +21,14 @@ struct SixSeatTable {
     collected_pot: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct SeatReading {
     stack: Option<String>,
     bet: Option<String>,
     evidence: Evidence,
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 enum Evidence {
     CardsVisible,
@@ -107,7 +107,9 @@ impl Unit {
 impl SeatReading {
     fn reviewed(&self, unit: Unit, status: SeatStatus) -> Result<SnapshotSeat, String> {
         let compatible = match self.evidence {
-            Evidence::Unknown => false,
+            Evidence::Unknown => {
+                return Err("The reader could not verify this seat. Use manual entry.".into())
+            }
             Evidence::CardsVisible => matches!(status, SeatStatus::Active | SeatStatus::AllIn),
             Evidence::Dimmed => matches!(status, SeatStatus::Folded | SeatStatus::SittingOut),
             Evidence::Occupied => status != SeatStatus::Empty,
@@ -152,7 +154,10 @@ impl Observation {
         let unit = self.unit();
         let mut pot = unit.amount(self.displayed_pot.as_deref(), "displayed pot")?;
         for (index, reading) in table.seats.iter().enumerate() {
-            let bet = unit.amount(reading.bet.as_deref(), &format!("bet at seat {index}"))?;
+            let bet = unit.amount(
+                reading.bet.as_deref(),
+                &format!("bet at seat {}", index + 1),
+            )?;
             pot = Chips(
                 pot.0
                     .checked_sub(bet.0)
@@ -182,7 +187,7 @@ impl Observation {
             .map(|(index, (reading, status))| {
                 reading
                     .reviewed(self.unit(), status)
-                    .map_err(|error| format!("Seat {index}. {error}"))
+                    .map_err(|error| format!("Seat {}. {error}", index + 1))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let snapshot = TableSnapshot {
@@ -204,7 +209,19 @@ impl Observation {
             .clone()
             .into_setup()
             .map_err(|error| error.to_string())?;
-        let table = TableState::new(setup).map_err(|error| error.to_string())?;
+        let table = TableState::new(setup).map_err(|error| {
+            use crate::table::TableError;
+            match error {
+                TableError::ButtonNotDealtIn(_) => "The dealer must be dealt in.".to_string(),
+                TableError::HeroNotDealtIn(_) => "Your seat must be dealt in.".to_string(),
+                TableError::SeatOutOfRange(_) => "Choose a seat from 1 to 6.".to_string(),
+                TableError::InvalidBlinds(_)
+                | TableError::InvalidBoardSize(_)
+                | TableError::InvalidCard(_)
+                | TableError::DuplicateCard(_)
+                | TableError::WrongPlayerCount(_) => error.to_string(),
+            }
+        })?;
         if table.hero_seat().status != SeatStatus::Active {
             return Err("The hero must be active.".into());
         }
@@ -244,7 +261,10 @@ fn validate_forced_bets(table: &TableState) -> Result<(), String> {
             | None => continue,
         };
         if seat.committed_this_street < minimum && seat.status != SeatStatus::AllIn {
-            return Err(format!("Seat {index} has committed less than its blind."));
+            return Err(format!(
+                "Seat {} has committed less than its blind.",
+                index + 1
+            ));
         }
     }
     Ok(())

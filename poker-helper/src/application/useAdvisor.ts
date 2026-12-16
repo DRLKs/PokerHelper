@@ -80,6 +80,13 @@ export const useAdvisor = (opponentRevision: number, onObserved: () => void) => 
     }));
   }, []);
 
+  const importDraft = (reviewed: TableDraft) => {
+    setDraft(reviewed);
+    setUpdate(null);
+    setSource(null);
+    setError(null);
+  };
+
   const newHand = useCallback(() => setDraft(startNewHand), []);
   const nextStreet = useCallback(() => setDraft(collectBets), []);
 
@@ -111,6 +118,7 @@ export const useAdvisor = (opponentRevision: number, onObserved: () => void) => 
     removeHeroCard,
     addBoardCard,
     removeBoardCard,
+    importDraft,
     newHand,
     nextStreet,
     snapshotResult,

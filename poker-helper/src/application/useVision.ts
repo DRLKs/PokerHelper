@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { listWindows, startSidecar } from '../infrastructure/pokerApi';
 
 export const useVision = () => {
@@ -7,16 +7,13 @@ export const useVision = () => {
   const [selectedWindow, setSelectedWindow] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    startSidecar().catch(console.error);
-  }, []);
-
   const toggleVision = async () => {
     if (visionEnabled) {
       setVisionEnabled(false);
       return;
     }
     try {
+      await startSidecar();
       setAvailableWindows(await listWindows());
       setVisionEnabled(true);
       setError(null);

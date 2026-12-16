@@ -10,6 +10,7 @@ import { CardView } from '../components/CardView';
 import { ChipInput } from '../components/ChipInput';
 import { HandHistory } from '../components/HandHistory';
 import { OpponentSettings } from '../components/OpponentSettings';
+import { ScreenshotReview } from '../components/ScreenshotReview';
 import { SeatEditor } from '../components/SeatEditor';
 
 type CardTarget = 'hand' | 'board';
@@ -48,7 +49,11 @@ export const AdvisorPage = ({ onObserved }: { onObserved: () => void }) => {
                 <p className="eyebrow text-emerald-200/50">Current hand</p>
                 <h2 className="mt-1 text-xl font-semibold">The table</h2>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {import.meta.env.DEV && <ScreenshotReview disabled={requesting} onApply={reviewed => {
+                  advisor.importDraft(reviewed);
+                  setTarget('board');
+                }} />}
                 <button type="button" className="secondary-button" onClick={advisor.nextStreet}>Next street</button>
                 <button type="button" className="secondary-button" onClick={advisor.newHand}>New hand</button>
               </div>

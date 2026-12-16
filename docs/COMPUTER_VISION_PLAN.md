@@ -142,4 +142,16 @@ The Windows [river example](../poker-helper/computer_vision/tests/tables/river-t
 
 All four supported screenshots kept the same readings and card coordinates after accounting for the offset in three test backgrounds (white, dark gray and a resized lobby image). These are synthetic desktop tests. They do not establish browser gameplay support. Resizing can still leave fields unreadable. With the locator enabled, the same 30-call Linux benchmark took 81.1 ms at the median and 116.0 ms at the 95th percentile.
 
-The desktop editor still needs a review screen for imported data. Other open work includes reading empty seats and heads-up layouts, testing browser gameplay and running the reader on Windows. The example does not submit hands to the advisor.
+## Desktop screenshot review
+
+The [development build](../poker-helper/computer_vision/README.md#import-a-screenshot-in-the-desktop-app) reads one saved image at a time through the version 1 sidecar protocol. The review shows the table crop and card regions over the original screenshot. Scores are available for cards only. Canceling discards pending results. Neither reading nor validating a screenshot accesses the advisor session, opponent book or replay store.
+
+The [host tests](../poker-helper/src-tauri/src/vision_commands.rs) check the four supported references and a lobby screenshot with the local Python environment. The reviewed preflop snapshot matches manual entry and yields the same advice with a fixed seed. The other three images test partial or rounded readings. They do not establish three more complete hands.
+
+Open work includes packaging the sidecar, reading empty seats and heads-up layouts, testing browser gameplay and running the reader on Windows.
+
+### Native Linux check
+
+The Tauri development app opened the four supported images through the GTK file picker under Xvfb with WebKitGTK 2.50.5. The lobby image produced no table. In the [preflop example](../poker-helper/computer_vision/README.md#import-a-screenshot-in-the-desktop-app), submitting 51 for the call price with Enter showed the error in the review header. Correcting it to 50 filled the editor without saving a replay. **Get advice** recorded one preflop step with 350 in bets, zero in the earlier pot and a fold recommendation.
+
+To check cancellation, record that step in a disposable session, import the two-color river and press Escape while the reader is running. Wait for the process to finish. The editor and advice should still show the preflop hand. The test left the replay file byte-for-byte unchanged and created no opponent file. This check covers saved files on Linux, not live capture or Windows.

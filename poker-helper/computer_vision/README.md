@@ -1,6 +1,6 @@
 # PokerStars screenshot reader
 
-The Python sidecar reads visible cards from saved screenshots on CPU. It proposes a board and hero cards, and reads the displayed pot and action amounts in supported English layouts. The desktop advisor still requires manual entry.
+The Python sidecar reads visible cards from saved screenshots on CPU. It proposes a board and hero cards, and reads the displayed pot and action amounts in supported English layouts. The desktop development build can fill the manual editor after you review the readings.
 
 ## Run locally
 
@@ -22,6 +22,21 @@ The `board_candidate` field contains three to five distinct, evenly spaced cards
 The `hero_candidate` field requires two adjacent cards at the bottom center, a visible English Fold button and no conflicting card elsewhere. A different seat arrangement or a missing button can leave this field null.
 
 The `displayed_pot`, `call` and `raise_to` fields preserve the text on screen, including dollar signs, commas and big-blind suffixes. The last two describe the buttons available to the player. They do not record completed actions. The displayed pot can include bets from the current street. Never pass it directly to the advisor as the pot from earlier streets. An unreadable amount returns null.
+
+## Import a screenshot in the desktop app
+
+Set up the virtual environment above. The app looks for `.venv` in `poker-helper/computer_vision` first and then in the repository root. Start the development build with `pnpm tauri dev` from `poker-helper`. The release build does not bundle Python or offer screenshot import.
+
+1. In **Advisor**, choose **Import screenshot** and select a saved PNG, JPEG or WebP. You can leave **Enable vision** off. The app sends one image to a local Python process and keeps it in memory. A read times out after 15 seconds.
+2. Compare the fields with the preview. Green outlines the table, blue marks recognized cards and amber marks uncertain cards. The elapsed time includes Python startup and communication. Confirm the street even if the board looks empty. Enter cards separated by spaces, for example `Js 9d`.
+3. Check all six seats clockwise from the top. The editor labels them 1 through 6, corresponding to JSON indices 0 through 5. Confirm each status. Enter missing values only when you know them. Use 0 for a confirmed zero. Keep the dollar sign on cash amounts and enter blinds and ante as integer cents for dollar tables.
+4. Choose **Fill editor**. Rust checks the corrected readings and subtracts current bets from the displayed total. Success replaces the manual draft, including any player names. **Cancel**, Escape and failed reads leave the draft unchanged. Only **Get advice** submits the table to the session and records a replay step.
+
+To try the reviewed example, run `python fetch_references.py` here and open `images/references/preflop.jpg`. Choose Preflop, enter 50 and 100 for the blinds and 0 for the ante. Set seats 3 and 6 to Folded and the other four to Playing. The editor should show Js and 9d in seat 4, dealer in seat 3, 350 in bets and 0 in the earlier pot.
+
+The other examples need more information. The play-money flop and two-color river lack a recognized hero and call price. The big-blind flop shows rounded amounts. Use exact values from a known hand or cancel. Unknown seat evidence requires manual entry.
+
+To check the desktop reader against all four examples and a lobby screenshot after fetching references, run `cargo test vision_commands -- --include-ignored` from `poker-helper/src-tauri`. Run `node --test tests/*.test.mjs` from `poker-helper` with Node.js 24 or later to check the frontend conversions.
 
 ## Review a six-seat screenshot
 

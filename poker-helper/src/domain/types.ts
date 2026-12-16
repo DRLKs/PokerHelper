@@ -15,3 +15,8 @@ export interface GameState {
 export interface ProbabilityResult {
   equity: number;
 }
+
+export const parseCard = (code: string): Card => ({
+  rank: (code.startsWith('10') ? 'T' : code[0]) as Rank,
+  suit: code.slice(-1) as Suit,
+});

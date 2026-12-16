@@ -16,7 +16,7 @@ The user can enter:
 
 The application calculates estimated equity and, when betting information is available, presents the required equity and a simple call-or-fold indication.
 
-Manual input is the primary workflow today. Computer vision support is under active development and is intended to read the same state from an online poker window without moving decision logic into the vision service.
+Enter a hand manually or [review a saved PokerStars screenshot](poker-helper/computer_vision/README.md#import-a-screenshot-in-the-desktop-app) in a desktop development build. Screenshot review supports four six-seat examples and requires a local Python environment.
 
 ## Replay a hand
 

@@ -1,13 +1,8 @@
 import type { TableSnapshot } from '../../domain/advisor';
 import { MAX_BOARD_CARDS } from '../../domain/tableDraft';
-import type { Card, Rank, Suit } from '../../domain/types';
+import { parseCard } from '../../domain/types';
 import { chipsWithBigBlinds, seatLabel, seatStatusLabels } from '../format';
 import { CardView } from './CardView';
-
-const parseCard = (code: string): Card => ({
-  rank: (code.startsWith('10') ? 'T' : code[0]) as Rank,
-  suit: code.slice(-1) as Suit,
-});
 
 const Cards = ({ label, cards, slots = cards.length }: { label: string; cards: string[]; slots?: number }) => (
   <div>
