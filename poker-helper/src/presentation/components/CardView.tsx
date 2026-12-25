@@ -13,7 +13,7 @@ const suits: Record<string, { symbol: string; name: string; color: string }> = {
   s: { symbol: '♠', name: 'spades', color: 'text-[#202329]' },
 };
 
-export const CardView: React.FC<Props> = ({ card, onClick }) => {
+export const CardView = React.memo<Props>(({ card, onClick }) => {
   const suit = suits[card.suit] ?? suits.s;
   const label = `${card.rank} of ${suit.name}`;
 
@@ -38,4 +38,4 @@ export const CardView: React.FC<Props> = ({ card, onClick }) => {
       <span className="card-remove" aria-hidden="true">×</span>
     </button>
   );
-};
+});

@@ -1,35 +1,31 @@
 {
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PokerHelper",
+  "version": "0.1.0",
+  "identifier": "com.pokerhelper.dev",
   "build": {
     "beforeDevCommand": "pnpm run dev",
     "beforeBuildCommand": "pnpm run build",
-    "devPath": "http://localhost:1420",
-    "distDir": "../dist"
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
   },
-  "package": {
-    "productName": "PokerHelper",
-    "version": "0.1.0"
-  },
-  "tauri": {
-    "allowlist": {
-      "all": false,
-      "shell": {
-        "open": true
-      }
-    },
-    "bundle": {
-      "active": true,
-      "targets": "all",
-      "identifier": "com.pokerhelper.dev",
-      "icon": [
-        "icons/icon.png"
-      ]
-    },
+  "app": {
     "windows": [
       {
         "title": "PokerHelper",
         "width": 1200,
         "height": 800
       }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png"
     ]
   }
 }

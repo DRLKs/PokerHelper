@@ -151,7 +151,7 @@ fn main() {
     tauri::Builder::default()
         .manage(SidecarState { child: Mutex::new(None) })
         .setup(|app| {
-            let data_dir = app.path_resolver().app_data_dir();
+            let data_dir = app.path().app_data_dir().ok();
             app.manage(AdvisorState::load(data_dir));
             Ok(())
         })

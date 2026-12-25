@@ -58,6 +58,7 @@ pip-delete-this-directory.txt
 # Tauri
 /src-tauri/WixTools
 /src-tauri/target/
+**/src-tauri/gen/schemas/
 
 # Test outputs
 /tests/output/

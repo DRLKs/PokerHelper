@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/tauri';
+import { invoke } from '@tauri-apps/api/core';
 import { Chips, Population, TableSnapshot, TableUpdate, WagerResponse } from '../domain/advisor';
 import type { ReplayHistory } from '../domain/replay';
 

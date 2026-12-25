@@ -1,3 +1,4 @@
+import React from 'react';
 import type { TableSnapshot } from '../../domain/advisor';
 import { MAX_BOARD_CARDS } from '../../domain/tableDraft';
 import { parseCard } from '../../domain/types';
@@ -48,7 +49,7 @@ const Seats = ({ table }: { table: TableSnapshot }) => (
   </div>
 );
 
-export const ReplayTable = ({ table }: { table: TableSnapshot }) => {
+export const ReplayTable = React.memo(({ table }: { table: TableSnapshot }) => {
   const { blinds, pot, seats } = table;
   const bets = seats.reduce((sum, seat) => sum + seat.committed_this_street, 0);
   return (
@@ -72,4 +73,4 @@ export const ReplayTable = ({ table }: { table: TableSnapshot }) => {
       </div>
     </section>
   );
-};
+});
