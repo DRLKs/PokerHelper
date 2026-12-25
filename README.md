@@ -129,6 +129,8 @@ At 16 to 40 BB with six players dealt in and no prior callers, early-position op
 
 Postflop, the automatic all-in [stack-commitment threshold](./docs/STRATEGY_PLAN.md#postflop-stack-commitment-threshold) is now 75% of the remaining stack at the start of the street (up from 40%), the [bet-size candidates](./docs/STRATEGY_PLAN.md#postflop-bet-size-candidates-and-flopturn-all-in-cap) include 25% pot on dry flops and 33% pot on wet flops and rivers, and the explicit flop/turn all-in candidate cap is 1.0x pot (down from 1.5x).
 
+In [heads-up play](./docs/STRATEGY_PLAN.md#heads-up-opening-and-3-bet-sizing-from-16-to-40-big-blinds), the button opens to 2 BB at 16 to 34 BB effective stacks, and the big blind uses the same 3x out-of-position 3-bet sizing table (preserving existing all-in shoves).
+
 ## Architecture
 
 PokerHelper uses a hybrid architecture:

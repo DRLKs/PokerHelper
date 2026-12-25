@@ -4,8 +4,10 @@ use crate::table::{BigBlinds, Chips, PlayerAction, Position, SeatIndex, Street, 
 
 const OPEN_SIZE: f64 = 2.5;
 pub(super) const SIX_MAX_PLAYERS: usize = 6;
+const HEADS_UP_PLAYERS: usize = 2;
 const MINIMUM_OPEN: BigBlinds = BigBlinds(2.0);
 const SIX_MAX_MINIMUM_OPEN_DEPTHS: [std::ops::RangeInclusive<f64>; 2] = [18.0..=20.0, 23.0..=25.0];
+const HEADS_UP_MINIMUM_OPEN_DEPTHS: std::ops::RangeInclusive<f64> = 16.0..=34.0;
 const SMALL_BLIND_OPEN_SIZE: f64 = 3.0;
 const ISOLATION_BASE_SIZE: f64 = 3.0;
 const EXTRA_PER_LIMPER: f64 = 1.0;
@@ -31,6 +33,12 @@ pub(super) fn opening_size_at_depth(
     dealt_in: usize,
     effective_stack: BigBlinds,
 ) -> BigBlinds {
+    if dealt_in == HEADS_UP_PLAYERS
+        && position == Position::Button
+        && HEADS_UP_MINIMUM_OPEN_DEPTHS.contains(&effective_stack.0)
+    {
+        return MINIMUM_OPEN;
+    }
     if dealt_in == SIX_MAX_PLAYERS
         && matches!(
             position,
@@ -42,7 +50,7 @@ pub(super) fn opening_size_at_depth(
     {
         return MINIMUM_OPEN;
     }
-    open_size(position, dealt_in == 2)
+    open_size(position, dealt_in == HEADS_UP_PLAYERS)
 }
 
 /// Raise size over limpers: 3 big blinds, plus 1 per limper, plus 1 when the
@@ -115,12 +123,15 @@ pub fn three_bet_at_depth(
 ) -> Chips {
     let open = table.current_bet();
     let default = three_bet_to(open, seating, callers);
-    if callers != 0 || table.dealt_in_player_count() != SIX_MAX_PLAYERS {
+    let dealt_in = table.dealt_in_player_count();
+    if callers != 0 || (dealt_in != SIX_MAX_PLAYERS && dealt_in != HEADS_UP_PLAYERS) {
         return default;
     }
     let open_blinds = open.in_big_blinds(table.big_blind());
     let multiplier = match seating {
-        Seating::InPosition if smaller_in_position(open_blinds, effective_stack) => {
+        Seating::InPosition
+            if dealt_in == SIX_MAX_PLAYERS && smaller_in_position(open_blinds, effective_stack) =>
+        {
             SMALLER_THREE_BET_IN_POSITION
         }
         Seating::OutOfPosition if smaller_out_of_position(open_blinds, effective_stack) => {
@@ -219,7 +230,7 @@ mod tests {
                 opening_size_at_depth(Position::SmallBlind, 6, BigBlinds(depth)),
                 BigBlinds(3.0)
             );
-            for players in 2..6 {
+            for players in 3..6 {
                 assert_eq!(
                     opening_size_at_depth(Position::Button, players, BigBlinds(depth)),
                     BigBlinds(2.5)
@@ -229,6 +240,18 @@ mod tests {
         for depth in [16.0, 17.0, 17.9, 20.1, 21.0, 22.0, 22.9, 25.1, 40.0, 100.0] {
             assert_eq!(
                 opening_size_at_depth(Position::Button, 6, BigBlinds(depth)),
+                BigBlinds(2.5)
+            );
+        }
+        for depth in [16.0, 20.0, 29.0, 34.0] {
+            assert_eq!(
+                opening_size_at_depth(Position::Button, 2, BigBlinds(depth)),
+                BigBlinds(2.0)
+            );
+        }
+        for depth in [15.9, 34.1, 38.0, 100.0] {
+            assert_eq!(
+                opening_size_at_depth(Position::Button, 2, BigBlinds(depth)),
                 BigBlinds(2.5)
             );
         }

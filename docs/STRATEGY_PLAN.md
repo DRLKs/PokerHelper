@@ -2063,3 +2063,44 @@ On the same 20,000 six-max deals (seed 160 across 20, 29, 38, 100 and `16,20,25,
 
 - **Multiple raise sizes (`[2.0x, 2.5x, 3.0x]` instead of `3.0x`):** No consistent gain (+0.1 to -0.1 against regulars, -0.1 to -0.6 against tight bots).
 - **Higher out-of-position realization (`0.92` instead of `0.85`):** Lost against tight bots at every depth (-0.1 to -0.3) and split against regulars (-0.2 to +0.8).
+
+### Heads-up opening and 3-bet sizing from 16 to 40 big blinds
+
+In heads-up play (`dealt_in == 2`), the advisor now applies two stack-depth sizing rules:
+- **Button open:** Open to 2.0 BB instead of 2.5 BB when the effective stack is 16 to 34 BB inclusive. Above 34 BB (including 100 BB), keep 2.5 BB.
+- **Big blind 3-bet:** Reuse the out-of-position 3.0x multiplier (25 to 32 BB over 2 BB, 29 to 38 BB over 2.5 BB, 34 to 40 BB over 3 BB), preserving any all-in shove that the default 3.75x size would trigger.
+
+#### Screening and fresh-seed verification
+
+The `heads_up_sizes` example compares alternative button opens and big blind 3-bet multipliers on paired heads-up deals.
+
+On 20,000 deals per setting (40,000 hands, seed 171):
+- Opening to 2.0 BB gained +1.240 ± 0.656 (20 BB), +1.157 ± 0.955 (29 BB) and +0.957 ± 1.134 (38 BB) against regular bots, and +0.687 to +0.740 against tight bots, while losing at 100 BB (-0.641 against regulars, -0.190 against tight bots). Opening to 3.0 BB lost at 20 to 38 BB against both bots.
+- 3-betting to 3.0x gained +0.353 ± 0.409 (29 BB) and +0.640 ± 0.663 (38 BB) against regulars, and +1.131 ± 1.017 (29 BB) and +0.493 ± 0.444 (38 BB) against tight bots.
+
+Using `--verify` on 30,000 fresh deals per setting (60,000 hands, seed 172, preserving existing shoves):
+
+| Stacks | Regular (2.0 BB open) | Tight (2.0 BB open) | Regular (3.0x 3-bet) | Tight (3.0x 3-bet) |
+|---|---:|---:|---:|---:|
+| 16 BB | +1.112 ± 0.388 | +0.429 ± 0.238 | Shoves | Shoves |
+| 20 BB | +1.250 ± 0.521 | +0.762 ± 0.481 | Shoves | Shoves |
+| 25 BB | +0.892 ± 1.295 | +0.435 ± 0.481 | Shoves | Shoves |
+| 29 BB | +0.807 ± 0.697 | +0.568 ± 0.257 | +0.236 ± 0.364 | Shoves |
+| 34 BB | +0.782 ± 0.774 | +0.551 ± 0.250 | +0.204 ± 0.396 | +0.355 ± 0.313 |
+| 38 BB | -0.006 ± 0.731 | +0.553 ± 0.264 | +0.184 ± 0.359 | +0.471 ± 0.344 |
+| 40 BB | -0.089 ± 0.840 | +0.505 ± 0.283 | +0.100 ± 0.391 | +0.473 ± 0.365 |
+
+Against regular bots, the 2.0 BB open gain held through 34 BB and flattened at 38 and 40 BB, so the heads-up minimum open stops at 34 BB.
+
+#### Reproduce the heads-up sizing checks
+
+Run in Bash from `poker-helper/src-tauri`.
+
+```bash
+cargo build --release -p poker_sim --example heads_up_sizes
+sim=target/release/examples/heads_up_sizes
+for bot in regular nit; do
+  for depth in 20 29 38 100; do "$sim" "$depth" 171 20000 "$bot"; done
+  for depth in 16 20 25 29 34 38 40; do "$sim" "$depth" 172 30000 "$bot" --verify; done
+done
+```
