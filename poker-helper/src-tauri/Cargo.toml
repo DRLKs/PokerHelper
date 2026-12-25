@@ -19,6 +19,7 @@ tokio = { version = "1", features = ["full"] }
 poker_agent = { path = "crates/poker_agent" }
 
 [dev-dependencies]
+base64 = "0.22"
 tauri = { version = "~2.12", features = ["test"] }
 
 [features]

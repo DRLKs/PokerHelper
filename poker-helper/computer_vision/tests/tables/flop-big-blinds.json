@@ -1,0 +1,19 @@
+{
+  "displayed_pot": "16bb",
+  "hero_candidate": ["Qd", "Qh"],
+  "board_candidate": ["6h", "As", "Ad"],
+  "call": "6bb",
+  "table": {
+    "button_seat": 5,
+    "hero_seat": 3,
+    "collected_pot": "9.5bb",
+    "seats": [
+      {"stack": "61bb", "bet": "0", "evidence": "dimmed"},
+      {"stack": "50bb", "bet": "0", "evidence": "dimmed"},
+      {"stack": "69bb", "bet": "0", "evidence": "dimmed"},
+      {"stack": "46bb", "bet": "0", "evidence": "cards_visible"},
+      {"stack": "117bb", "bet": "0", "evidence": "dimmed"},
+      {"stack": "91bb", "bet": "6bb", "evidence": "cards_visible"}
+    ]
+  }
+}

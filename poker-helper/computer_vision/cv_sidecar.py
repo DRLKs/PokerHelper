@@ -1,45 +1,20 @@
-#!/usr/bin/env python3
-"""
-CV Sidecar: computer vision service for PokerHelper
-================================================================
-
-Runs as a child process (sidecar) of the Rust backend.
-It communicates over stdin/stdout with JSON messages.
-
-Technologies:
-- YOLO v8 (Ultralytics): card detection
-- EasyOCR: number extraction (pot, bets, stacks)
-- mss: cross-platform screen capture
-
-Responsibilities:
-- List the available windows
-- Capture screenshots of specific windows
-- Analyze images to detect the poker game state
-
-Extracted data:
-- The player's hole cards (2 cards)
-- Community cards (0-5 cards)
-- Number of active opponents
-- Pot size
-- Amount to call
-"""
-
-import sys
-import os
+import base64
 import json
+import platform
+import sys
 import time
 from datetime import datetime
-from PIL import Image
-import numpy as np
-import base64
+from functools import cache
 from io import BytesIO
-import platform
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-if CURRENT_DIR not in sys.path:
-    sys.path.insert(0, CURRENT_DIR)
+import numpy as np
+from PIL import Image
 
+from card_reader import analyze_cards
+from frame_sequence import capture_sequence_response
+from screenshot import MAX_BYTES, decode_screenshot
+from window_capture import capture_window_response, list_windows_response
 
 try:
     import mss
@@ -53,30 +28,49 @@ if platform.system() == "Linux":
         from ewmh import EWMH
         ewmh = EWMH()
         EWMH_AVAILABLE = True
-    except ImportError:
+    except Exception:
         ewmh = None
         EWMH_AVAILABLE = False
 else:
     ewmh = None
     EWMH_AVAILABLE = False
 
-try:
-    from predictor.CardPredictor import CardPredictor, get_predictor, AnalysisResult
-    card_predictor = get_predictor(verbose=False)
-    PREDICTOR_AVAILABLE = card_predictor.is_ready()
-    PREDICTOR_ERROR = None if PREDICTOR_AVAILABLE else "Predictor not ready"
-except Exception as e:
-    card_predictor = None
-    PREDICTOR_AVAILABLE = False
-    PREDICTOR_ERROR = str(e)
 
-try:
+@cache
+def legacy_predictor():
+    from predictor import get_predictor
+
+    predictor = get_predictor(verbose=False)
+    if not predictor.is_ready():
+        raise RuntimeError("The legacy card model is unavailable.")
+    return predictor
+
+
+@cache
+def legacy_extractor():
     from predictor.core.number_extractor import get_extractor
-    number_extractor = get_extractor()
-    OCR_AVAILABLE = True
-except Exception as e:
-    number_extractor = None
-    OCR_AVAILABLE = False
+
+    return get_extractor()
+
+
+def screenshot_bytes(command: dict) -> bytes:
+    encoded = command.get("image")
+    if not isinstance(encoded, str) or not encoded:
+        raise ValueError("Provide a base64 screenshot.")
+    if len(encoded) > 4 * ((MAX_BYTES + 2) // 3):
+        raise ValueError("The screenshot exceeds 5 MB.")
+    return base64.b64decode(encoded, validate=True)
+
+
+def card_response(command: dict) -> dict:
+    response = {"version": 1, "id": command.get("id")}
+    if command.get("version") != 1:
+        return {**response, "status": "error", "error": "Unsupported card request version."}
+    try:
+        observation = analyze_cards(screenshot_bytes(command))
+    except ValueError as error:
+        return {**response, "status": "error", "error": str(error)}
+    return {**response, "status": "ok", **observation}
 
 
 FractionalRegion = Tuple[float, float, float, float]
@@ -298,11 +292,8 @@ def detect_cards_in_region(
     Returns:
         Detected cards, in the format the Rust backend expects
     """
-    if not PREDICTOR_AVAILABLE or card_predictor is None:
-        return []
-    
     try:
-        result = card_predictor.analyze_image(
+        result = legacy_predictor().analyze_image(
             image,
             detect_cards=True,
             extract_numbers=False
@@ -343,15 +334,12 @@ def extract_number_from_region(
     Returns:
         Extracted value, or 0.0
     """
-    if not OCR_AVAILABLE or number_extractor is None:
-        return 0.0
-    
     try:
         height, width = image.shape[:2]
         x1, y1, x2, y2 = region
         roi = (int(x1 * width), int(y1 * height), int(x2 * width), int(y2 * height))
         
-        results = number_extractor.extract_from_region(image, roi)
+        results = legacy_extractor().extract_from_region(image, roi)
         
         if results:
             amounts = [amount for amount, *_ in results if amount > 0]
@@ -480,105 +468,66 @@ def analyze_from_capture(window_title: str) -> Dict[str, Any]:
     return analyze_game_state(img_array)
 
 
+def handle_command(command: dict) -> dict:
+    command_type = command.get("type")
+    if command_type in ("ping", "status"):
+        return {
+            "status": "pong" if command_type == "ping" else "ok",
+            "card_reader_version": 1,
+            "platform": platform.system(),
+            "mss_available": MSS_AVAILABLE,
+            "ewmh_available": EWMH_AVAILABLE,
+            "regions": DEFAULT_REGIONS,
+        }
+    if command_type == "read_cards":
+        return card_response(command)
+    if command_type == "list_capture_windows":
+        return list_windows_response(command)
+    if command_type == "capture_window_cards":
+        return capture_window_response(command)
+    if command_type == "capture_window_sequence":
+        return capture_sequence_response(command)
+    if command_type == "list_windows":
+        return {"windows": get_poker_windows()}
+    if command_type == "capture":
+        return capture_window(command.get("window_title", ""))
+    return legacy_command(command)
+
+
+def legacy_command(command: dict) -> dict:
+    command_type = command.get("type")
+    if command_type == "get_regions":
+        return {"regions": DEFAULT_REGIONS}
+    if command_type == "set_regions":
+        for key, region in command.get("regions", {}).items():
+            if key in DEFAULT_REGIONS:
+                DEFAULT_REGIONS[key] = tuple(region)
+        return {"status": "ok", "regions": DEFAULT_REGIONS}
+    if command_type not in ("analyze", "analyze_image"):
+        return {"status": "error", "error": "Unknown command."}
+
+    legacy_predictor()
+    legacy_extractor()
+    if command_type == "analyze":
+        return analyze_from_capture(command.get("window_title", ""))
+    return analyze_game_state(np.asarray(decode_screenshot(screenshot_bytes(command))))
+
+
 def main():
-    """
-    Main loop that processes commands from stdin.
-    
-    Supported commands:
-    - ping: Check connectivity
-    - status: Sidecar status
-    - list_windows: List available windows
-    - capture: Capture a window as an image
-    - analyze: Analyze a window and extract the game state
-    - analyze_image: Analyze a provided base64 image
-    - set_regions: Update the detection regions
-    """
-    print(f"[CV Sidecar] Started on {platform.system()}", file=sys.stderr)
-    print(f"[CV Sidecar] YOLO: {PREDICTOR_AVAILABLE}, OCR: {OCR_AVAILABLE}", file=sys.stderr)
-    
-    while True:
+    for line in sys.stdin:
         try:
-            line = sys.stdin.readline()
-            if not line:
-                break
-            
-            command = json.loads(line.strip())
-            response = {}
-            
-            cmd_type = command.get("type", "")
-            
-            if cmd_type == "ping":
-                response = {
-                    "status": "pong",
-                    "predictor_available": PREDICTOR_AVAILABLE,
-                    "ocr_available": OCR_AVAILABLE,
-                    "platform": platform.system(),
-                    "mss_available": MSS_AVAILABLE
-                }
-            
-            elif cmd_type == "status":
-                predictor_status = {}
-                if card_predictor:
-                    predictor_status = card_predictor.get_status()
-                
-                response = {
-                    "status": "ok",
-                    "predictor_available": PREDICTOR_AVAILABLE,
-                    "predictor_error": PREDICTOR_ERROR if not PREDICTOR_AVAILABLE else None,
-                    "predictor_details": predictor_status,
-                    "ocr_available": OCR_AVAILABLE,
-                    "platform": platform.system(),
-                    "mss_available": MSS_AVAILABLE,
-                    "ewmh_available": EWMH_AVAILABLE,
-                    "regions": DEFAULT_REGIONS
-                }
-            
-            elif cmd_type == "list_windows":
-                response = {"windows": get_poker_windows()}
-            
-            elif cmd_type == "capture":
-                window_title = command.get("window_title", "")
-                response = capture_window(window_title)
-            
-            elif cmd_type == "analyze":
-                window_title = command.get("window_title", "")
-                response = analyze_from_capture(window_title)
-            
-            elif cmd_type == "analyze_image":
-                img_b64 = command.get("image", "")
-                if img_b64:
-                    try:
-                        img_data = base64.b64decode(img_b64)
-                        image = Image.open(BytesIO(img_data))
-                        img_array = np.array(image)
-                        response = analyze_game_state(img_array)
-                    except Exception as e:
-                        response = {"status": "error", "error": str(e)}
-                else:
-                    response = {"status": "error", "error": "No image provided"}
-            
-            elif cmd_type == "set_regions":
-                new_regions = command.get("regions", {})
-                for key in new_regions:
-                    if key in DEFAULT_REGIONS:
-                        DEFAULT_REGIONS[key] = tuple(new_regions[key])
-                response = {"status": "ok", "regions": DEFAULT_REGIONS}
-            
-            elif cmd_type == "get_regions":
-                response = {"status": "ok", "regions": DEFAULT_REGIONS}
-            
-            else:
-                response = {"error": f"Unknown command: {cmd_type}"}
-            
-            print(json.dumps(response))
-            sys.stdout.flush()
-            
-        except json.JSONDecodeError as e:
-            print(json.dumps({"error": f"Invalid JSON: {str(e)}"}))
-            sys.stdout.flush()
-        except Exception as e:
-            print(json.dumps({"error": str(e)}))
-            sys.stdout.flush()
+            command = json.loads(line)
+            if not isinstance(command, dict):
+                raise ValueError("Expected a JSON object.")
+            response = handle_command(command)
+        except (ValueError, RuntimeError) as error:
+            response = {"status": "error", "error": str(error)}
+        except ImportError:
+            response = {"status": "error", "error": "Legacy analysis dependencies are missing."}
+        except Exception as error:
+            print(type(error).__name__, file=sys.stderr)
+            response = {"status": "error", "error": "Vision request failed."}
+        print(json.dumps(response), flush=True)
 
 
 if __name__ == "__main__":

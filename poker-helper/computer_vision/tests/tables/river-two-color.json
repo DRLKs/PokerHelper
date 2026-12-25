@@ -1,0 +1,20 @@
+{
+  "displayed_pot": "$82",
+  "hero_candidate": null,
+  "board_candidate": ["4s", "6d", "Kh", "6h", "5s"],
+  "call": null,
+  "table_region": {"x": 19, "y": 61, "width": 955, "height": 689},
+  "table": {
+    "button_seat": 2,
+    "hero_seat": null,
+    "collected_pot": null,
+    "seats": [
+      {"stack": "$130.35", "bet": "0", "evidence": "cards_visible"},
+      {"stack": "$210.38", "bet": "0", "evidence": "occupied"},
+      {"stack": "$200", "bet": "0", "evidence": "occupied"},
+      {"stack": "$205.35", "bet": "0", "evidence": "occupied"},
+      {"stack": "$460.31", "bet": "0", "evidence": "occupied"},
+      {"stack": "$183.59", "bet": "0", "evidence": "occupied"}
+    ]
+  }
+}

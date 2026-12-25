@@ -3,6 +3,7 @@
 mod advisor_commands;
 mod replay;
 mod storage;
+mod vision_commands;
 
 use advisor_commands::AdvisorState;
 use tauri::Manager;
@@ -87,19 +88,30 @@ struct SidecarState {
 #[tauri::command]
 async fn start_sidecar(state: State<'_, SidecarState>) -> Result<String, String> {
     let mut child_guard = state.child.lock().map_err(|e| e.to_string())?;
-    
-    if child_guard.is_some() {
-        return Ok("Sidecar already running".to_string());
+
+    if let Some(child) = child_guard.as_mut() {
+        if child
+            .try_wait()
+            .map_err(|error| error.to_string())?
+            .is_none()
+        {
+            return Ok("Sidecar already running".to_string());
+        }
     }
 
-    let python_cmd = if std::path::Path::new(VENV_PYTHON).exists() {
-        VENV_PYTHON
+    let mut command = if cfg!(debug_assertions) {
+        vision_commands::development_sidecar()?
     } else {
-        "python3"
+        let python = if std::path::Path::new(VENV_PYTHON).exists() {
+            VENV_PYTHON
+        } else {
+            "python3"
+        };
+        let mut command = Command::new(python);
+        command.arg(SIDECAR_SCRIPT);
+        command
     };
-
-    let child = Command::new(python_cmd)
-        .arg(SIDECAR_SCRIPT)
+    let child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -147,6 +159,10 @@ fn main() {
             calculate_equity_command,
             start_sidecar,
             list_windows,
+            vision_commands::read_screenshot,
+            vision_commands::review_screenshot,
+            vision_commands::list_capture_windows,
+            vision_commands::capture_window,
             advisor_commands::observe_table,
             advisor_commands::replay_history,
             advisor_commands::response_to_wager,

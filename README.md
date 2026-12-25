@@ -16,7 +16,7 @@ The user can enter:
 
 The application calculates estimated equity and, when betting information is available, presents the required equity and a simple call-or-fold indication.
 
-Manual input is the primary workflow today. Computer vision support is under active development and is intended to read the same state from an online poker window without moving decision logic into the vision service.
+Enter a hand manually or [review a saved PokerStars screenshot](poker-helper/computer_vision/README.md#import-a-screenshot-in-the-desktop-app) in a desktop development build. Screenshot review supports four six-seat examples and requires a local Python environment.
 
 ## Replay a hand
 
@@ -36,7 +36,7 @@ The [third tuning pass](./docs/STRATEGY_PLAN.md#third-tuning-pass-on-flop-and-tu
 
 The [river sizing sweep](./docs/STRATEGY_PLAN.md#fourth-tuning-pass-on-river-bet-sizes) tested 12 alternatives. None of the six checked on fresh seeds showed a clear gain against regulars, so the engine keeps 50%, 75% and 125% of the pot. Against the calling station, 33%, 75% and 150% gained **23.70 ± 11.47 bb/100** on fresh seeds.
 
-The [postflop all-in sweep](./docs/STRATEGY_PLAN.md#fifth-tuning-pass-on-postflop-all-ins) raised the threshold for automatically going all-in from one third to 40% of the stack at the start of the street. Preflop stays at one third. The change gained **0.95 ± 0.64 bb/100** against regulars on an independent 240,000-hand run. The current seed 1 result is **+33.50 ± 5.30 bb/100** over 60,000 hands.
+The [postflop all-in sweep](./docs/STRATEGY_PLAN.md#fifth-tuning-pass-on-postflop-all-ins) raised the threshold for automatically going all-in from one third to 40% of the stack at the start of the street. Preflop stays at one third. The change gained **0.95 ± 0.64 bb/100** against regulars on an independent 240,000-hand run. That version earned **+33.50 ± 5.30 bb/100** over 60,000 hands on seed 1.
 
 The [implied-odds sweep](./docs/STRATEGY_PLAN.md#sixth-tuning-pass-on-implied-odds) tested 12 alternatives on 360,000 fresh hands each against regulars. None showed a clear gain. The engine still requires at least four outs and limits the extra chips it needs to win later to 25% of the remaining effective stack.
 
@@ -51,6 +51,8 @@ For [unlisted sizes](./docs/STRATEGY_PLAN.md#eleventh-pass-on-unlisted-bets-and-
 In a [follow-up experiment](./docs/STRATEGY_PLAN.md#twelfth-pass-on-evaluating-an-unlisted-amount), evaluating the requested amount matched the engine on all **231,605** distinct wagers across four fresh seeds.
 
 With one opponent left after the flop is dealt, you can [check an exact bet or raise](./docs/STRATEGY_PLAN.md#exact-wager-query) under **If they act**. Enter the opponent’s total chips for this street within the range shown. Click **Get response** or press Enter. For example, if you bet 10 and they raise to 31, enter 31. A call costs 21 more chips. Checking a size leaves the hand and opponent stats unchanged.
+
+The [postflop range filter](./docs/STRATEGY_PLAN.md#equal-strength-hands-at-the-postflop-cutoff) now shares weight across equally strong hands at the cutoff. The independent check against five regulars measured a change of **-0.08 ± 0.25 bb/100** over 180,000 hands. The effect on win rate remains uncertain.
 
 The original baseline used seed 1 and 60,000 hands per matchup. These results predate the change to 75%.
 
@@ -88,6 +90,46 @@ Run the full pool with the current settings.
 cd poker-helper/src-tauri
 cargo run --release -p poker_sim -- --bot all --deals 10000
 ```
+
+Pass one positive whole number to `--stack-bb` for equal stacks, or a comma-separated list in seat order for [uneven stacks](./docs/STRATEGY_PLAN.md#three-bets-with-uneven-stacks). Use six values for six-max or two for heads-up. The default is 100 BB per seat.
+
+Each hand starts with the specified stacks. A stack stays with its seat and cards while the hero rotates through every seat on the same deck. Keeping the seed and format fixed preserves the cards and button when you change the stacks.
+
+```bash
+cargo run --release -p poker_sim -- --bot regular --stack-bb 20 --deals 5000 --seed 44
+cargo run --release -p poker_sim -- --bot regular --stack-bb 20,40,25,38,29,34 --deals 1500 --seed 85
+cargo run --release -p poker_sim -- --format heads-up --bot regular --stack-bb 20,100 --deals 100 --seed 85
+```
+
+When six players are dealt in and the effective stack is 18 to 20 BB or 23 to 25 BB, the advisor opens to 2 BB from under the gun through the button. The small blind still opens to 3 BB. See the [opening size comparison](./docs/STRATEGY_PLAN.md#opening-sizes-at-20-and-40-big-blinds) and [follow-up tests](./docs/STRATEGY_PLAN.md#checking-the-opening-size-at-17-and-21-through-25-big-blinds) for results and reproduction commands.
+
+With six players dealt in and no limpers or callers, the advisor uses a [smaller in-position 3-bet](./docs/STRATEGY_PLAN.md#in-position-three-bets-from-21-to-29-big-blinds) of 2.5 times the open in these situations.
+
+- From 25 BB effective up to but excluding 29 BB, the open must be exactly 2.5 BB.
+- From 29 through 40 BB effective, the open can be 2.5 to 3 BB inclusive.
+- With [41 to 100 BB](./docs/STRATEGY_PLAN.md#in-position-three-bets-at-41-to-100-big-blinds) and another live opponent holding at least 41 BB, the advisor uses the shorter opener's stack. An exact 2.5 BB open qualifies at 25 to 40 BB, and an exact 3 BB open qualifies at 29 to 40 BB.
+
+With the same six-player and no-call conditions, the advisor [3-bets out of position](./docs/STRATEGY_PLAN.md#out-of-position-three-bets-from-25-to-40-big-blinds) to 3 times the open in these spots.
+
+| Exact open | Effective stack |
+|---|---|
+| 2 BB | 25 to 32 BB |
+| 2.5 BB | 29 to 38 BB |
+| 3 BB | 34 to 40 BB |
+
+In the [small blind at 41 to 100 BB](./docs/STRATEGY_PLAN.md#out-of-position-three-bets-at-41-to-100-big-blinds), use the opener's starting stack for the table above when the big blind starts with at least 41 BB. For example, with 60 BB in each blind, a 2.5 BB open from a 34 BB stack gets a 7.5 BB 3-bet. In the big blind facing a lone shorter opener, the effective stack already equals the opener's stack.
+
+The smaller out-of-position size preserves any shove that the usual 3.75 times the open would trigger after rounding. The advisor goes all-in when a preflop raise would commit more than one third of the starting stack.
+
+See the [opener stack comparison](./docs/STRATEGY_PLAN.md#should-the-openers-stack-determine-the-three-bet) for tests of the 3-bet rules when the opener and hero have different stacks.
+
+After a 2.5 BB open, the opener can [4-bet to the legal minimum](./docs/STRATEGY_PLAN.md#four-bets-from-16-to-40-big-blinds) when six players were dealt in, nobody called and only the opener and 3-bettor remain. Against a 6.25 BB 3-bet rounded to the nearest chip, both players must start with 31 to 40 BB. Against a 7.5 BB 3-bet, both must start with 38 to 40 BB. The one-third all-in rule still applies.
+
+At 16 to 40 BB with six players dealt in and no prior callers, early-position openers (`UTG` and `HJ`) facing a standard non-all-in 3-bet fold [suited-ace 4-bet bluffs (`A4s`, `A5s`)](./docs/STRATEGY_PLAN.md#four-bet-bluffs-from-16-to-40-big-blinds), and fold [speculative suited calls (`KJs`, `QJs`, `JTs`, `T9s`)](./docs/STRATEGY_PLAN.md#facing-3-bets-with-calling-hands-from-16-to-40-big-blinds) when in position against a 3-bet from the blinds. When the small blind or big blind faces an uncalled 2 to 3 BB early-position open with `A5s` or `A4s` and a 3-bet would commit the stack, the advisor [calls instead of shoving](./docs/STRATEGY_PLAN.md#three-bet-bluffs-from-the-blinds-against-early-opens).
+
+Postflop, the automatic all-in [stack-commitment threshold](./docs/STRATEGY_PLAN.md#postflop-stack-commitment-threshold) is now 75% of the remaining stack at the start of the street (up from 40%), the [bet-size candidates](./docs/STRATEGY_PLAN.md#postflop-bet-size-candidates-and-flopturn-all-in-cap) include 25% pot on dry flops and 33% pot on wet flops and rivers, and the explicit flop/turn all-in candidate cap is 1.0x pot (down from 1.5x).
+
+In [heads-up play](./docs/STRATEGY_PLAN.md#heads-up-opening-and-3-bet-sizing-from-16-to-40-big-blinds), the button opens to 2 BB at 16 to 34 BB effective stacks, and the big blind uses the same 3x out-of-position 3-bet sizing table (preserving existing all-in shoves).
 
 ## Architecture
 
