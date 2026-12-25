@@ -1,5 +1,6 @@
 use crate::advisor::{
-    recommendation_for, Advice, AdviceError, Confidence, Intent, PlannedResponse, Recommendation,
+    commits_the_stack, recommendation_for, Advice, AdviceError, Confidence, Intent,
+    PlannedResponse, Recommendation,
 };
 use crate::math::price::required_equity;
 use crate::math::LegalActions;
@@ -7,10 +8,14 @@ use crate::opponent::{PreflopRangeKind, TableReads};
 use crate::preflop::charts::{
     ChartAction, Charts, OpenerGroup, Seating, ShortStackDepth, SpotChart,
 };
-use crate::preflop::sizing::{four_bet_to, isolation_size, open_size, three_bet_to};
+use crate::preflop::sizing::{
+    four_bet_to, isolation_size, opening_size_at_depth, standard_three_bet_at_medium_stacks,
+    three_bet_at_depth, three_bet_depth, use_minimum_four_bet, SIX_MAX_PLAYERS,
+};
 use crate::preflop::spot::{classify, PreflopSituation, PreflopSpot, Raiser};
+use crate::range::combo::ACE;
 use crate::range::{equity_vs_ranges_or_wider, HandClass, MonteCarloSeed, Range};
-use crate::table::{BigBlinds, Chips, Position, SeatIndex, SeatStatus, TableState};
+use crate::table::{BigBlinds, Chips, Position, SeatIndex, SeatStatus, Street, TableState};
 
 const EQUITY_ITERATIONS: u32 = 20_000;
 
@@ -24,6 +29,7 @@ struct Spot<'a> {
     hand: HandClass,
     position: Position,
     heads_up: bool,
+    effective_stack: BigBlinds,
     situation: PreflopSituation,
 }
 
@@ -50,13 +56,13 @@ pub fn advise(
             .expect("TableState::new rejects invalid or repeated hero cards"),
         position: table.hero_position(),
         heads_up: table.is_heads_up(),
+        effective_stack: table
+            .effective_stack(table.hero())
+            .in_big_blinds(table.big_blind()),
         situation: classify(table),
     };
-    let effective_stack = table
-        .effective_stack(table.hero())
-        .in_big_blinds(table.big_blind());
-    let plan = match ShortStackDepth::of(effective_stack.0) {
-        Some(depth) => short_stack_plan(&spot, depth, effective_stack)?,
+    let plan = match ShortStackDepth::of(spot.effective_stack.0) {
+        Some(depth) => short_stack_plan(&spot, depth)?,
         None => deep_stack_plan(&spot)?,
     };
 
@@ -82,7 +88,6 @@ pub fn advise(
 
 fn deep_stack_plan(spot: &Spot) -> Result<Plan, AdviceError> {
     let charts = spot.charts;
-    let current_bet = spot.table.current_bet();
     match spot.situation.spot {
         PreflopSpot::Unopened => open_plan(spot),
         PreflopSpot::Limped { limpers } => {
@@ -111,7 +116,14 @@ fn deep_stack_plan(spot: &Spot) -> Result<Plan, AdviceError> {
             hero_limped,
         } => {
             let seating = Seating::of(spot.position, opener);
-            let raise_to = Intent::RaiseTo(three_bet_to(current_bet, seating, callers));
+            let depth = three_bet_depth(
+                spot.table,
+                spot.effective_stack,
+                seating,
+                spot.situation.last_raiser.map(|raiser| raiser.seat),
+            );
+            let raise_target = three_bet_at_depth(spot.table, depth, seating, callers);
+            let raise_to = Intent::RaiseTo(raise_target);
             let if_reraised = response(spot, charts.versus_four_bet()?);
             let (chart, context) = if hero_limped {
                 (
@@ -128,11 +140,24 @@ fn deep_stack_plan(spot: &Spot) -> Result<Plan, AdviceError> {
                     ),
                 )
             } else {
+                let chart = charts.versus_open(
+                    chart_position(spot.position, spot.heads_up),
+                    chart_position(opener, spot.heads_up),
+                )?;
+                if blind_shove_bluff_against_early_open(spot, opener, raise_target, chart) {
+                    return Ok(Plan {
+                        intent: Intent::Call,
+                        reason: format!(
+                            "A 3-bet from the {} would commit the stack against an open from the {}. Call with {} instead of shoving.",
+                            spot.position.full_name(),
+                            opener.full_name(),
+                            spot.hand
+                        ),
+                        if_reraised: None,
+                    });
+                }
                 (
-                    charts.versus_open(
-                        chart_position(spot.position, spot.heads_up),
-                        chart_position(opener, spot.heads_up),
-                    )?,
+                    chart,
                     format!(
                         "from the {} against an open from the {}",
                         spot.position.full_name(),
@@ -146,20 +171,7 @@ fn deep_stack_plan(spot: &Spot) -> Result<Plan, AdviceError> {
             opener,
             three_bettor,
             hero_is_opener,
-        } => {
-            let raise_to = Intent::RaiseTo(four_bet_to(current_bet));
-            let if_reraised = response(spot, charts.versus_five_bet()?);
-            let chart = if hero_is_opener {
-                charts.versus_three_bet(
-                    OpenerGroup::of(opener),
-                    Seating::of(spot.position, three_bettor),
-                )?
-            } else {
-                charts.cold_four_bet()?
-            };
-            let context = format!("against a 3-bet from the {}", three_bettor.full_name());
-            Ok(chart_plan(spot, chart, raise_to, if_reraised, &context))
-        }
+        } => facing_three_bet(spot, opener, three_bettor, hero_is_opener),
         PreflopSpot::FacingFourBet {
             hero_is_three_bettor,
         } => {
@@ -186,6 +198,164 @@ fn deep_stack_plan(spot: &Spot) -> Result<Plan, AdviceError> {
     }
 }
 
+fn facing_three_bet(
+    spot: &Spot,
+    opener: Position,
+    three_bettor: Position,
+    hero_is_opener: bool,
+) -> Result<Plan, AdviceError> {
+    let seating = Seating::of(spot.position, three_bettor);
+    let chart = if hero_is_opener {
+        spot.charts
+            .versus_three_bet(OpenerGroup::of(opener), seating)?
+    } else {
+        spot.charts.cold_four_bet()?
+    };
+    if hero_is_opener
+        && spot.legal.raise.is_some()
+        && standard_three_bet_at_medium_stacks(spot.table)
+    {
+        if early_four_bet_bluff(spot, chart) {
+            return Ok(Plan {
+                intent: Intent::Fold,
+                reason: format!(
+                    "Both players started with 16 to 40 BB. After opening from the {}, fold {} to this 3-bet.",
+                    opener.full_name(),
+                    spot.hand
+                ),
+                if_reraised: None,
+            });
+        }
+        if early_in_position_speculative_call(spot, seating, chart) {
+            return Ok(Plan {
+                intent: Intent::Fold,
+                reason: format!(
+                    "Both players started with 16 to 40 BB. After opening from the {}, fold {} to this out-of-position 3-bet.",
+                    opener.full_name(),
+                    spot.hand
+                ),
+                if_reraised: None,
+            });
+        }
+    }
+    let target = match spot.legal.raise {
+        Some(bounds) if hero_is_opener && use_minimum_four_bet(spot.table) => bounds.min_to,
+        _ => four_bet_to(spot.table.current_bet()),
+    };
+    let context = format!("against a 3-bet from the {}", three_bettor.full_name());
+    Ok(chart_plan(
+        spot,
+        chart,
+        Intent::RaiseTo(target),
+        response(spot, spot.charts.versus_five_bet()?),
+        &context,
+    ))
+}
+
+fn blind_shove_bluff_against_early_open(
+    spot: &Spot,
+    opener: Position,
+    raise_target: Chips,
+    chart: SpotChart,
+) -> bool {
+    let Some(bounds) = spot.legal.raise else {
+        return false;
+    };
+    let open = spot
+        .table
+        .current_bet()
+        .in_big_blinds(spot.table.big_blind());
+    let stack = spot.table.hero_seat().stack_at_street_start();
+    let clamped = raise_target.clamp(bounds.min_to, bounds.max_to);
+    spot.table.dealt_in_player_count() == SIX_MAX_PLAYERS
+        && matches!(spot.position, Position::SmallBlind | Position::BigBlind)
+        && OpenerGroup::of(opener) == OpenerGroup::Early
+        && (16.0..=40.0).contains(&spot.effective_stack.0)
+        && (2.0..=3.0).contains(&open.0)
+        && matches!(
+            spot.hand,
+            HandClass::Suited {
+                high: ACE,
+                low: 4 | 5
+            }
+        )
+        && chart.action_for(spot.hand) == ChartAction::Raise
+        && (clamped >= bounds.max_to || commits_the_stack(Street::Preflop, clamped, stack))
+}
+
+fn early_four_bet_bluff(spot: &Spot, chart: SpotChart) -> bool {
+    spot.table.dealt_in_player_count() == SIX_MAX_PLAYERS
+        && OpenerGroup::of(spot.position) == OpenerGroup::Early
+        && matches!(
+            spot.hand,
+            HandClass::Suited {
+                high: ACE,
+                low: 4 | 5
+            }
+        )
+        && chart.action_for(spot.hand) == ChartAction::Raise
+}
+
+fn early_in_position_speculative_call(spot: &Spot, seating: Seating, chart: SpotChart) -> bool {
+    spot.table.dealt_in_player_count() == SIX_MAX_PLAYERS
+        && OpenerGroup::of(spot.position) == OpenerGroup::Early
+        && seating == Seating::InPosition
+        && matches!(
+            spot.hand,
+            HandClass::Suited { high: 13, low: 11 }
+                | HandClass::Suited { high: 12, low: 11 }
+                | HandClass::Suited { high: 11, low: 10 }
+                | HandClass::Suited { high: 10, low: 9 }
+        )
+        && chart.action_for(spot.hand) == ChartAction::Call
+}
+
+fn opening_response(spot: &Spot) -> Result<Option<PlannedResponse>, AdviceError> {
+    let seating_against_three_bet = match spot.position {
+        Position::Button => Seating::InPosition,
+        Position::UnderTheGun
+        | Position::Hijack
+        | Position::Cutoff
+        | Position::SmallBlind
+        | Position::BigBlind => Seating::OutOfPosition,
+    };
+    let chart = spot
+        .charts
+        .versus_three_bet(OpenerGroup::of(spot.position), seating_against_three_bet)?;
+    if !early_four_bet_bluff(spot, chart) {
+        return Ok(response(spot, chart));
+    }
+    let table = spot.table;
+    let in_range = |player: &crate::table::Seat| {
+        (16.0..=40.0).contains(
+            &player
+                .stack_at_street_start()
+                .in_big_blinds(table.big_blind())
+                .0,
+        )
+    };
+    if !in_range(table.hero_seat()) {
+        return Ok(response(spot, chart));
+    }
+    let mut opponents = table
+        .seats()
+        .iter()
+        .enumerate()
+        .filter(|(index, player)| *index != table.hero().index() && player.status.can_act())
+        .map(|(_, player)| in_range(player));
+    let Some(first) = opponents.next() else {
+        return Ok(None);
+    };
+    if opponents.any(|eligible| eligible != first) {
+        return Ok(None);
+    }
+    Ok(if first {
+        Some(PlannedResponse::Fold)
+    } else {
+        response(spot, chart)
+    })
+}
+
 fn open_plan(spot: &Spot) -> Result<Plan, AdviceError> {
     if spot.position == Position::BigBlind {
         return Ok(Plan {
@@ -207,21 +377,14 @@ fn open_plan(spot: &Spot) -> Result<Plan, AdviceError> {
             if_reraised: None,
         });
     }
-    let seating_against_three_bet = match spot.position {
-        Position::Button => Seating::InPosition,
-        Position::UnderTheGun
-        | Position::Hijack
-        | Position::Cutoff
-        | Position::SmallBlind
-        | Position::BigBlind => Seating::OutOfPosition,
-    };
-    let if_reraised = response(
-        spot,
-        spot.charts
-            .versus_three_bet(OpenerGroup::of(spot.position), seating_against_three_bet)?,
+    let if_reraised = opening_response(spot)?;
+    let size = opening_size_at_depth(
+        spot.position,
+        spot.table.dealt_in_player_count(),
+        spot.effective_stack,
     );
     Ok(Plan {
-        intent: Intent::RaiseTo(in_chips(spot, open_size(spot.position, spot.heads_up))),
+        intent: Intent::RaiseTo(in_chips(spot, size)),
         reason: format!(
             "{} is in the {} opening range ({share} of hands).",
             spot.hand,
@@ -261,12 +424,9 @@ fn chart_plan(
     }
 }
 
-fn short_stack_plan(
-    spot: &Spot,
-    depth: ShortStackDepth,
-    effective_stack: BigBlinds,
-) -> Result<Plan, AdviceError> {
+fn short_stack_plan(spot: &Spot, depth: ShortStackDepth) -> Result<Plan, AdviceError> {
     let hand = spot.hand;
+    let effective_stack = spot.effective_stack;
     let raiser = match (spot.situation.spot, spot.situation.last_raiser) {
         (PreflopSpot::Unopened, _) if spot.position == Position::BigBlind => {
             return open_plan(spot)
@@ -533,6 +693,75 @@ mod tests {
     }
 
     #[test]
+    fn opens_to_two_blinds_at_twenty_effective_with_six_players() {
+        for hero in [UNDER_THE_GUN, HIJACK, CUTOFF, BUTTON] {
+            let mut setup = six_max_preflop(hero, "Ah Ad");
+            setup.seats[hero as usize].stack = Chips(40);
+            let advice = advice(setup);
+            assert_eq!(
+                advice.recommendation,
+                Recommendation::RaiseTo { total: Chips(4) }
+            );
+            assert_eq!(advice.if_reraised, Some(PlannedResponse::ReRaise));
+        }
+    }
+
+    #[test]
+    fn button_open_tracks_the_tested_effective_stack_ranges() {
+        for (depths, total) in [
+            (16..=17, Chips(5)),
+            (18..=20, Chips(4)),
+            (21..=22, Chips(5)),
+            (23..=25, Chips(4)),
+        ] {
+            for depth in depths {
+                let mut setup = six_max_preflop(BUTTON, "Ah Ad");
+                fold_seats(&mut setup, &[UNDER_THE_GUN, HIJACK, CUTOFF]);
+                setup.seats[BUTTON as usize].stack = Chips(depth * setup.blinds.big.0);
+                let advice = advice(setup);
+                assert_eq!(
+                    advice.recommendation,
+                    Recommendation::RaiseTo { total },
+                    "{depth} BB"
+                );
+                assert_eq!(advice.if_reraised, Some(PlannedResponse::ReRaise));
+            }
+        }
+    }
+
+    #[test]
+    fn shorter_opponents_can_limit_the_opening_depth() {
+        let mut setup = six_max_preflop(BUTTON, "Ah Ad");
+        fold_seats(&mut setup, &[UNDER_THE_GUN, HIJACK, CUTOFF]);
+        setup.seats[SMALL_BLIND as usize] = seat(39, 1, SeatStatus::Active);
+        setup.seats[BIG_BLIND as usize] = seat(38, 2, SeatStatus::Active);
+        assert_eq!(
+            advice(setup).recommendation,
+            Recommendation::RaiseTo { total: Chips(4) }
+        );
+    }
+
+    #[test]
+    fn short_opening_size_does_not_change_the_small_blind_or_isolation_raises() {
+        let mut setup = six_max_preflop(SMALL_BLIND, "Ah Ad");
+        setup.seats[SMALL_BLIND as usize].stack = Chips(39);
+        fold_seats(&mut setup, &[UNDER_THE_GUN, HIJACK, CUTOFF, BUTTON]);
+        assert_eq!(
+            advice(setup).recommendation,
+            Recommendation::RaiseTo { total: Chips(6) }
+        );
+
+        let mut setup = six_max_preflop(BUTTON, "Ah Ad");
+        setup.seats[BUTTON as usize].stack = Chips(40);
+        setup.seats[UNDER_THE_GUN as usize] = seat(198, 2, SeatStatus::Active);
+        setup.history = vec![limp(UNDER_THE_GUN)];
+        assert_eq!(
+            advice(setup).recommendation,
+            Recommendation::RaiseTo { total: Chips(8) }
+        );
+    }
+
+    #[test]
     fn folds_seven_deuce_under_the_gun() {
         let advice = advice(six_max_preflop(UNDER_THE_GUN, "7h 2d"));
         assert_eq!(advice.recommendation, Recommendation::Fold);
@@ -595,6 +824,414 @@ mod tests {
     }
 
     #[test]
+    fn three_bets_account_for_position_and_the_blind_already_posted() {
+        for (stack, open, in_position, out_of_position) in [
+            (40, 4, 12, Recommendation::AllIn { total: Chips(40) }),
+            (80, 5, 13, Recommendation::RaiseTo { total: Chips(19) }),
+        ] {
+            let mut setup = six_max_preflop(BUTTON, "Ah Ad");
+            setup.seats[UNDER_THE_GUN as usize] = seat(stack - open, open, SeatStatus::Active);
+            setup.seats[BUTTON as usize] = seat(stack, 0, SeatStatus::Active);
+            setup.seats[BIG_BLIND as usize] = seat(stack - 2, 2, SeatStatus::Active);
+            fold_seats(&mut setup, &[HIJACK, CUTOFF]);
+            setup.history = vec![raise(UNDER_THE_GUN, open)];
+            assert_eq!(
+                advice(setup.clone()).recommendation,
+                Recommendation::RaiseTo {
+                    total: Chips(in_position)
+                }
+            );
+
+            fold_seats(&mut setup, &[BUTTON, SMALL_BLIND]);
+            setup.hero = SeatIndex(BIG_BLIND);
+            let advice = advice(setup);
+            assert_eq!(advice.recommendation, out_of_position);
+            if matches!(out_of_position, Recommendation::AllIn { .. }) {
+                assert_eq!(advice.if_reraised, None);
+            }
+        }
+    }
+
+    #[test]
+    fn smaller_in_position_three_bet_requires_a_standard_open_and_stack_depth() {
+        for (stack, open, total) in [
+            (46, 5, 15),
+            (48, 5, 15),
+            (49, 5, 15),
+            (50, 5, 13),
+            (51, 5, 13),
+            (54, 6, 18),
+            (56, 6, 18),
+            (57, 6, 18),
+            (58, 6, 15),
+            (59, 5, 13),
+            (60, 5, 13),
+            (61, 5, 13),
+            (79, 5, 13),
+            (80, 4, 12),
+            (80, 6, 15),
+            (80, 7, 21),
+            (81, 5, 15),
+        ] {
+            let mut setup = six_max_preflop(BUTTON, "Ah Ad");
+            setup.seats[BUTTON as usize].stack = Chips(stack);
+            setup.seats[UNDER_THE_GUN as usize] = seat(stack - open, open, SeatStatus::Active);
+            fold_seats(&mut setup, &[HIJACK, CUTOFF]);
+            setup.history = vec![raise(UNDER_THE_GUN, open)];
+            let advice = advice(setup);
+            assert_eq!(
+                advice.recommendation,
+                Recommendation::RaiseTo {
+                    total: Chips(total)
+                }
+            );
+            assert_eq!(advice.if_reraised, Some(PlannedResponse::ReRaise));
+        }
+    }
+
+    fn facing_open_at_simulator_blinds(hero: u8, stack: u64, open: u64) -> TableSetup {
+        let mut setup = six_max_preflop(hero, "Ah Ad");
+        setup.blinds.small = Chips(5);
+        setup.blinds.big = Chips(10);
+        setup.seats.fill(seat(stack, 0, SeatStatus::Active));
+        setup.seats[SMALL_BLIND as usize] = seat(stack - 5, 5, SeatStatus::Active);
+        setup.seats[BIG_BLIND as usize] = seat(stack - 10, 10, SeatStatus::Active);
+        setup.seats[UNDER_THE_GUN as usize] = seat(stack - open, open, SeatStatus::Active);
+        fold_seats(&mut setup, &[HIJACK, CUTOFF]);
+        setup.history = vec![raise(UNDER_THE_GUN, open)];
+        if hero != BUTTON {
+            fold_seats(&mut setup, &[BUTTON]);
+        }
+        if hero == BIG_BLIND {
+            fold_seats(&mut setup, &[SMALL_BLIND]);
+        }
+        setup
+    }
+
+    fn button_facing_open_at_simulator_blinds(depth: u64, open: u64) -> Advice {
+        advice(facing_open_at_simulator_blinds(BUTTON, depth * 10, open))
+    }
+
+    #[test]
+    fn deep_in_position_three_bets_use_the_shorter_opener_at_tested_depths() {
+        for hero_depth in 41..=100 {
+            for (open, opener_depth, total) in
+                [(25, 25, 63), (25, 40, 63), (30, 29, 75), (30, 40, 75)]
+            {
+                let mut setup = facing_open_at_simulator_blinds(BUTTON, hero_depth * 10, open);
+                setup.seats[UNDER_THE_GUN as usize] =
+                    seat(opener_depth * 10 - open, open, SeatStatus::Active);
+                assert_eq!(
+                    advice(setup).recommendation,
+                    Recommendation::RaiseTo {
+                        total: Chips(total)
+                    },
+                    "{hero_depth} BB facing {open} chips from {opener_depth} BB"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn deep_three_bets_respect_opener_size_stack_and_position_limits() {
+        for (hero, stack, opener, open, total) in [
+            (BUTTON, 409, 340, 25, 75),
+            (BUTTON, 410, 249, 25, 75),
+            (BUTTON, 600, 289, 30, 90),
+            (BUTTON, 600, 290, 30, 75),
+            (BUTTON, 600, 401, 30, 90),
+            (BUTTON, 600, 340, 20, 60),
+            (BUTTON, 600, 340, 28, 84),
+            (BUTTON, 600, 340, 31, 93),
+            (BUTTON, 1001, 340, 25, 75),
+            (SMALL_BLIND, 600, 340, 25, 75),
+            (SMALL_BLIND, 409, 340, 25, 94),
+            (SMALL_BLIND, 1001, 340, 25, 94),
+            (SMALL_BLIND, 600, 340, 28, 105),
+            (SMALL_BLIND, 600, 249, 20, 75),
+            (SMALL_BLIND, 600, 321, 20, 75),
+            (SMALL_BLIND, 600, 289, 25, 94),
+            (SMALL_BLIND, 600, 381, 25, 94),
+            (SMALL_BLIND, 600, 339, 30, 113),
+            (SMALL_BLIND, 600, 401, 30, 113),
+        ] {
+            let mut setup = facing_open_at_simulator_blinds(hero, stack, open);
+            setup.seats[UNDER_THE_GUN as usize] = seat(opener - open, open, SeatStatus::Active);
+            assert_eq!(
+                advice(setup).recommendation,
+                Recommendation::RaiseTo {
+                    total: Chips(total)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn deep_blinds_use_the_short_opener_at_each_tested_limit() {
+        for hero in [SMALL_BLIND, BIG_BLIND] {
+            for depth in [41, 60, 100] {
+                for (open, opener) in [
+                    (20, 250),
+                    (20, 320),
+                    (25, 290),
+                    (25, 380),
+                    (30, 340),
+                    (30, 400),
+                ] {
+                    let mut setup = facing_open_at_simulator_blinds(hero, depth * 10, open);
+                    setup.seats[UNDER_THE_GUN as usize] =
+                        seat(opener - open, open, SeatStatus::Active);
+                    assert_eq!(
+                        advice(setup).recommendation,
+                        Recommendation::RaiseTo {
+                            total: Chips(3 * open)
+                        },
+                        "seat {hero} at {depth} BB facing {open} chips from {opener} chips"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn small_blind_switches_to_the_opener_only_when_both_blinds_are_deep() {
+        for (hero, opener, big_blind, expected) in [
+            (600, 290, 400, 94),
+            (600, 290, 409, 94),
+            (600, 290, 410, 75),
+            (600, 250, 340, 75),
+            (1001, 290, 600, 94),
+        ] {
+            let mut setup = facing_open_at_simulator_blinds(SMALL_BLIND, hero, 25);
+            setup.seats[UNDER_THE_GUN as usize] = seat(opener - 25, 25, SeatStatus::Active);
+            setup.seats[BIG_BLIND as usize] = seat(big_blind - 10, 10, SeatStatus::Active);
+            assert_eq!(
+                advice(setup).recommendation,
+                Recommendation::RaiseTo {
+                    total: Chips(expected)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn deep_three_bets_keep_the_table_depth_when_no_other_deep_player_remains() {
+        let mut setup = facing_open_at_simulator_blinds(BUTTON, 600, 30);
+        setup.seats[UNDER_THE_GUN as usize] = seat(220, 30, SeatStatus::Active);
+        setup.seats[BIG_BLIND as usize] = seat(330, 10, SeatStatus::Active);
+        setup.seats[SMALL_BLIND as usize] = seat(295, 5, SeatStatus::Active);
+        assert_eq!(
+            advice(setup).recommendation,
+            Recommendation::RaiseTo { total: Chips(75) }
+        );
+    }
+
+    #[test]
+    fn deep_three_bets_keep_the_squeeze_size() {
+        for (hero, total) in [(BUTTON, 100), (SMALL_BLIND, 119)] {
+            let mut setup = facing_open_at_simulator_blinds(hero, 600, 25);
+            setup.seats[UNDER_THE_GUN as usize] = seat(315, 25, SeatStatus::Active);
+            setup.seats[HIJACK as usize] = seat(575, 25, SeatStatus::Active);
+            setup.history.push(RecordedAction {
+                seat: SeatIndex(HIJACK),
+                street: Street::Preflop,
+                action: PlayerAction::Call { to: Chips(25) },
+            });
+            assert_eq!(
+                advice(setup).recommendation,
+                Recommendation::RaiseTo {
+                    total: Chips(total)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn both_blinds_keep_shoves_below_the_smaller_three_bet_depths() {
+        for hero in [SMALL_BLIND, BIG_BLIND] {
+            for depth in 25..=40 {
+                let stack = depth * 10;
+                for (open, minimum_depth) in [(25, 29), (30, 34)] {
+                    let result = advice(facing_open_at_simulator_blinds(hero, stack, open));
+                    let expected = if depth < minimum_depth {
+                        Recommendation::AllIn {
+                            total: Chips(stack),
+                        }
+                    } else if open == 25 && depth > 38 {
+                        Recommendation::RaiseTo { total: Chips(94) }
+                    } else {
+                        Recommendation::RaiseTo {
+                            total: Chips(3 * open),
+                        }
+                    };
+                    assert_eq!(
+                        result.recommendation, expected,
+                        "{hero} at {depth} BB facing {open} chips"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn smaller_three_bets_over_a_minimum_open_require_the_tested_effective_stack() {
+        for stack in [249, 250, 255, 300, 320, 321, 400] {
+            let mut setup = facing_open_at_simulator_blinds(BIG_BLIND, stack, 20);
+            setup.seats[BIG_BLIND as usize] = seat(490, 10, SeatStatus::Active);
+            let total = if (250..=320).contains(&stack) { 60 } else { 75 };
+            assert_eq!(
+                advice(setup).recommendation,
+                Recommendation::RaiseTo {
+                    total: Chips(total)
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn out_of_position_three_bets_respect_rounding_and_effective_depth() {
+        for (stack, open, total) in [
+            (289, 25, 94),
+            (290, 25, 75),
+            (339, 30, 113),
+            (340, 30, 90),
+            (365, 25, 75),
+            (380, 25, 75),
+            (381, 25, 94),
+            (400, 30, 90),
+            (401, 30, 113),
+            (400, 28, 105),
+        ] {
+            let setup = facing_open_at_simulator_blinds(BIG_BLIND, stack, open);
+            assert_eq!(
+                advice(setup).recommendation,
+                Recommendation::RaiseTo {
+                    total: Chips(total)
+                }
+            );
+        }
+        let mut setup = six_max_preflop(BIG_BLIND, "Ah Ad");
+        setup.seats[UNDER_THE_GUN as usize] = seat(62, 6, SeatStatus::Active);
+        setup.seats[BIG_BLIND as usize] = seat(66, 2, SeatStatus::Active);
+        fold_seats(&mut setup, &[HIJACK, CUTOFF, BUTTON, SMALL_BLIND]);
+        setup.history = vec![raise(UNDER_THE_GUN, 6)];
+        assert_eq!(
+            advice(setup).recommendation,
+            Recommendation::AllIn { total: Chips(68) }
+        );
+    }
+
+    #[test]
+    fn smaller_out_of_position_three_bet_excludes_squeezes_limpers_and_short_tables() {
+        let mut setup = facing_open_at_simulator_blinds(BIG_BLIND, 400, 30);
+        setup.seats[HIJACK as usize] = seat(370, 30, SeatStatus::Active);
+        setup.history.push(RecordedAction {
+            seat: SeatIndex(HIJACK),
+            street: Street::Preflop,
+            action: PlayerAction::Call { to: Chips(30) },
+        });
+        assert_eq!(
+            advice(setup.clone()).recommendation,
+            Recommendation::AllIn { total: Chips(400) }
+        );
+        setup.seats[UNDER_THE_GUN as usize] = seat(390, 10, SeatStatus::Active);
+        setup.history = vec![
+            RecordedAction {
+                seat: SeatIndex(UNDER_THE_GUN),
+                street: Street::Preflop,
+                action: PlayerAction::Call { to: Chips(10) },
+            },
+            raise(HIJACK, 30),
+        ];
+        let default_size = Recommendation::RaiseTo { total: Chips(113) };
+        assert_eq!(advice(setup.clone()).recommendation, default_size);
+        setup.seats[UNDER_THE_GUN as usize] = seat(0, 0, SeatStatus::Empty);
+        setup.history = vec![raise(HIJACK, 30)];
+        assert_eq!(advice(setup).recommendation, default_size);
+    }
+
+    #[test]
+    fn in_position_three_bets_match_the_six_max_replay_at_each_depth() {
+        for depth in 29..=40 {
+            for (open, total) in [(25, 63), (28, 70), (30, 75)] {
+                assert_eq!(
+                    button_facing_open_at_simulator_blinds(depth, open).recommendation,
+                    Recommendation::RaiseTo {
+                        total: Chips(total)
+                    },
+                    "{depth} BB facing {open} chips"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_two_and_a_half_blind_open_gets_the_smaller_three_bet_at_25_to_28_blinds() {
+        for depth in 25..=28 {
+            for (open, total) in [(20, 60), (24, 72), (25, 63), (26, 78)] {
+                assert_eq!(
+                    button_facing_open_at_simulator_blinds(depth, open).recommendation,
+                    Recommendation::RaiseTo {
+                        total: Chips(total)
+                    },
+                    "{depth} BB facing {open} chips"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn short_three_bets_that_already_committed_the_stack_still_shove() {
+        for (depth, open) in [(21, 25), (22, 25), (23, 30), (24, 30), (25, 30), (26, 30)] {
+            let advice = button_facing_open_at_simulator_blinds(depth, open);
+            assert_eq!(
+                advice.recommendation,
+                Recommendation::AllIn {
+                    total: Chips(depth * 10)
+                }
+            );
+            assert_eq!(advice.if_reraised, None);
+        }
+    }
+
+    #[test]
+    fn forty_blind_three_bet_keeps_the_default_after_a_limp_or_with_five_players() {
+        let mut setup = six_max_preflop(BUTTON, "Ah Ad");
+        setup.seats[BUTTON as usize].stack = Chips(80);
+        setup.seats[UNDER_THE_GUN as usize] = seat(78, 2, SeatStatus::Active);
+        setup.seats[HIJACK as usize] = seat(75, 5, SeatStatus::Active);
+        fold_seats(&mut setup, &[CUTOFF]);
+        setup.history = vec![limp(UNDER_THE_GUN), raise(HIJACK, 5)];
+        let default_size = Recommendation::RaiseTo { total: Chips(15) };
+        assert_eq!(advice(setup.clone()).recommendation, default_size);
+
+        setup.seats[UNDER_THE_GUN as usize] = seat(0, 0, SeatStatus::Empty);
+        setup.history = vec![raise(HIJACK, 5)];
+        assert_eq!(advice(setup).recommendation, default_size);
+    }
+
+    #[test]
+    fn forty_blind_squeeze_keeps_the_extra_open_per_caller() {
+        let mut setup = six_max_preflop(BUTTON, "Ah Ad");
+        setup.seats[BUTTON as usize].stack = Chips(80);
+        setup.seats[UNDER_THE_GUN as usize] = seat(75, 5, SeatStatus::Active);
+        setup.seats[HIJACK as usize] = seat(75, 5, SeatStatus::Active);
+        fold_seats(&mut setup, &[CUTOFF]);
+        setup.history = vec![
+            raise(UNDER_THE_GUN, 5),
+            RecordedAction {
+                seat: SeatIndex(HIJACK),
+                street: Street::Preflop,
+                action: PlayerAction::Call { to: Chips(5) },
+            },
+        ];
+        assert_eq!(
+            advice(setup).recommendation,
+            Recommendation::RaiseTo { total: Chips(20) }
+        );
+    }
+
+    #[test]
     fn big_blind_defends_suited_connectors_against_the_button() {
         let mut setup = six_max_preflop(BIG_BLIND, "9h 8h");
         fold_seats(&mut setup, &[UNDER_THE_GUN, HIJACK, CUTOFF, SMALL_BLIND]);
@@ -616,6 +1253,370 @@ mod tests {
         for (hand, recommendation) in expected {
             let advice = advice(facing_cutoff_open_then_button_three_bet(hand));
             assert_eq!(advice.recommendation, recommendation, "{hand}");
+        }
+    }
+
+    fn facing_three_bet_after_early_open(
+        hero: u8,
+        hand: &str,
+        opponent: u8,
+        open: u64,
+        three_bet: u64,
+    ) -> TableSetup {
+        let mut setup = six_max_preflop(hero, hand);
+        setup.blinds.small = Chips(5);
+        setup.blinds.big = Chips(10);
+        setup.seats.fill(seat(380, 0, SeatStatus::Folded));
+        setup.seats[SMALL_BLIND as usize] = seat(375, 5, SeatStatus::Folded);
+        setup.seats[BIG_BLIND as usize] = seat(370, 10, SeatStatus::Folded);
+        setup.seats[hero as usize] = seat(380 - open, open, SeatStatus::Active);
+        setup.seats[opponent as usize] = seat(380 - three_bet, three_bet, SeatStatus::Active);
+        setup.history = vec![raise(hero, open), raise(opponent, three_bet)];
+        setup
+    }
+
+    #[test]
+    fn early_openers_fold_suited_ace_bluffs_over_the_tested_three_bets() {
+        for hero in [UNDER_THE_GUN, HIJACK] {
+            for (opponent, hand, open, three_bet) in [
+                (BUTTON, "Ah 5h", 20, 60),
+                (BIG_BLIND, "Ah 4h", 20, 75),
+                (BUTTON, "Ah 5h", 25, 63),
+                (SMALL_BLIND, "Ah 4h", 25, 75),
+                (BIG_BLIND, "Ah 5h", 25, 94),
+            ] {
+                let setup =
+                    facing_three_bet_after_early_open(hero, hand, opponent, open, three_bet);
+                let result = advice(setup);
+                assert_eq!(result.recommendation, Recommendation::Fold);
+                assert_eq!(result.if_reraised, None);
+            }
+        }
+    }
+
+    #[test]
+    fn early_bluff_adjustment_checks_both_starting_stacks_including_the_raise() {
+        for stack in [159, 160, 235, 400, 401] {
+            for (hero, opponent) in [(stack, 380), (380, stack)] {
+                let mut setup =
+                    facing_three_bet_after_early_open(UNDER_THE_GUN, "Ah 5h", BUTTON, 25, 75);
+                setup.seats[UNDER_THE_GUN as usize] = seat(hero - 25, 25, SeatStatus::Active);
+                setup.seats[BUTTON as usize] = seat(opponent - 75, 75, SeatStatus::Active);
+                let expected = if (160..=400).contains(&stack) {
+                    Recommendation::Fold
+                } else {
+                    Recommendation::AllIn { total: Chips(hero) }
+                };
+                assert_eq!(advice(setup).recommendation, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn early_bluff_adjustment_preserves_late_opens_value_raises_and_other_sizes() {
+        for (hero, hand, open, three_bet, total) in [
+            (CUTOFF, "Ah 5h", 25, 75, 125),
+            (BUTTON, "Ah 3h", 25, 75, 125),
+            (UNDER_THE_GUN, "Ah Ad", 25, 75, 125),
+            (HIJACK, "Ah Kh", 25, 63, 101),
+            (HIJACK, "Ah 5h", 25, 80, 380),
+            (UNDER_THE_GUN, "Ah 5h", 30, 75, 380),
+        ] {
+            let setup = facing_three_bet_after_early_open(hero, hand, BIG_BLIND, open, three_bet);
+            let expected = if total == 380 {
+                Recommendation::AllIn {
+                    total: Chips(total),
+                }
+            } else {
+                Recommendation::RaiseTo {
+                    total: Chips(total),
+                }
+            };
+            assert_eq!(advice(setup).recommendation, expected);
+        }
+    }
+
+    #[test]
+    fn early_bluff_adjustment_excludes_calls_short_tables_and_all_in_opponents() {
+        let setup = facing_three_bet_after_early_open(HIJACK, "Ah 5h", BUTTON, 25, 75);
+        let shove = Recommendation::AllIn { total: Chips(380) };
+        let mut caller = setup.clone();
+        caller.seats[BIG_BLIND as usize] = seat(305, 75, SeatStatus::Active);
+        caller.history.push(RecordedAction {
+            seat: SeatIndex(BIG_BLIND),
+            street: Street::Preflop,
+            action: PlayerAction::Call { to: Chips(75) },
+        });
+        assert_eq!(advice(caller).recommendation, shove);
+        let mut short = setup.clone();
+        short.seats[UNDER_THE_GUN as usize].status = SeatStatus::SittingOut;
+        assert_eq!(advice(short).recommendation, shove);
+        let mut all_in = setup;
+        all_in.seats[BUTTON as usize] = seat(0, 75, SeatStatus::AllIn);
+        assert_eq!(
+            advice(all_in).recommendation,
+            Recommendation::Call { amount: Chips(50) }
+        );
+    }
+
+    #[test]
+    fn opening_plan_waits_for_the_three_bettor_when_stack_ranges_differ() {
+        let mut setup = six_max_preflop(UNDER_THE_GUN, "Ah 5h");
+        setup.seats[UNDER_THE_GUN as usize].stack = Chips(76);
+        assert_eq!(
+            advice(setup.clone()).if_reraised,
+            Some(PlannedResponse::ReRaise)
+        );
+        setup.seats[BUTTON as usize].stack = Chips(70);
+        assert_eq!(advice(setup.clone()).if_reraised, None);
+        setup.seats.fill(seat(76, 0, SeatStatus::Active));
+        setup.seats[SMALL_BLIND as usize] = seat(75, 1, SeatStatus::Active);
+        setup.seats[BIG_BLIND as usize] = seat(74, 2, SeatStatus::Active);
+        let result = advice(setup);
+        assert_eq!(
+            result.recommendation,
+            Recommendation::RaiseTo { total: Chips(5) }
+        );
+        assert_eq!(result.if_reraised, Some(PlannedResponse::Fold));
+    }
+
+    #[test]
+    fn early_in_position_openers_fold_speculative_suited_calls_at_medium_stacks() {
+        for hero in [UNDER_THE_GUN, HIJACK] {
+            for opponent in [SMALL_BLIND, BIG_BLIND] {
+                for hand in ["Kh Jh", "Qh Jh", "Jh Th", "Th 9h"] {
+                    for (open, three_bet) in [(20, 60), (20, 75), (25, 75), (25, 94)] {
+                        let setup = facing_three_bet_after_early_open(
+                            hero, hand, opponent, open, three_bet,
+                        );
+                        let result = advice(setup);
+                        assert_eq!(result.recommendation, Recommendation::Fold);
+                        assert_eq!(result.if_reraised, None);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn early_in_position_call_adjustment_checks_stack_limits_and_preserves_other_calls() {
+        for stack in [159, 160, 290, 400, 401] {
+            for (hero, opponent) in [(stack, 380), (380, stack)] {
+                let mut setup =
+                    facing_three_bet_after_early_open(UNDER_THE_GUN, "Jh Th", BIG_BLIND, 25, 75);
+                setup.seats[UNDER_THE_GUN as usize] = seat(hero - 25, 25, SeatStatus::Active);
+                setup.seats[BIG_BLIND as usize] = seat(opponent - 75, 75, SeatStatus::Active);
+                let expected = if (160..=400).contains(&stack) {
+                    Recommendation::Fold
+                } else {
+                    Recommendation::Call { amount: Chips(50) }
+                };
+                assert_eq!(advice(setup).recommendation, expected);
+            }
+        }
+        let call = Recommendation::Call { amount: Chips(50) };
+        for hand in [
+            "Kh Qh", "Ah Qh", "Ah Jh", "Ah Th", "Ah Qd", "Jh Jd", "7h 7d",
+        ] {
+            let setup = facing_three_bet_after_early_open(UNDER_THE_GUN, hand, BIG_BLIND, 25, 75);
+            assert_eq!(advice(setup).recommendation, call);
+        }
+        let late = facing_three_bet_after_early_open(CUTOFF, "Jh Th", BIG_BLIND, 25, 75);
+        assert_eq!(advice(late).recommendation, call);
+
+        let mut short = facing_three_bet_after_early_open(HIJACK, "Jh Th", BIG_BLIND, 25, 75);
+        short.seats[UNDER_THE_GUN as usize].status = SeatStatus::SittingOut;
+        assert_eq!(advice(short).recommendation, call);
+
+        let mut caller =
+            facing_three_bet_after_early_open(UNDER_THE_GUN, "Jh Th", BIG_BLIND, 25, 75);
+        caller.seats[BUTTON as usize] = seat(305, 75, SeatStatus::Active);
+        caller.history.push(RecordedAction {
+            seat: SeatIndex(BUTTON),
+            street: Street::Preflop,
+            action: PlayerAction::Call { to: Chips(75) },
+        });
+        assert_eq!(advice(caller).recommendation, call);
+    }
+
+    #[test]
+    fn blinds_call_suited_wheel_ace_bluffs_instead_of_shoving_against_early_opens() {
+        for (hero, opener, hand, stack, open) in [
+            (SMALL_BLIND, UNDER_THE_GUN, "Ah 5h", 200, 20),
+            (SMALL_BLIND, HIJACK, "Ah 4h", 280, 25),
+            (BIG_BLIND, UNDER_THE_GUN, "Ah 5h", 200, 20),
+            (BIG_BLIND, HIJACK, "Ah 4h", 330, 30),
+        ] {
+            let mut setup = facing_open_at_simulator_blinds(hero, stack, open);
+            setup.hero_cards = cards(hand).try_into().unwrap();
+            setup.seats[UNDER_THE_GUN as usize].status = SeatStatus::Folded;
+            setup.seats[HIJACK as usize].status = SeatStatus::Folded;
+            setup.seats[opener as usize] = seat(stack - open, open, SeatStatus::Active);
+            setup.history = vec![raise(opener, open)];
+            let expected_call = if hero == SMALL_BLIND {
+                open - 5
+            } else {
+                open - 10
+            };
+            let result = advice(setup);
+            assert_eq!(
+                result.recommendation,
+                Recommendation::Call {
+                    amount: Chips(expected_call)
+                }
+            );
+            assert_eq!(result.if_reraised, None);
+        }
+    }
+
+    #[test]
+    fn blind_shove_bluff_rule_keeps_non_shoves_value_hands_late_opens_and_short_tables() {
+        let mut non_shove = facing_open_at_simulator_blinds(SMALL_BLIND, 290, 25);
+        non_shove.hero_cards = cards("Ah 5h").try_into().unwrap();
+        assert_eq!(
+            advice(non_shove).recommendation,
+            Recommendation::RaiseTo { total: Chips(75) }
+        );
+
+        let mut aces = facing_open_at_simulator_blinds(SMALL_BLIND, 200, 20);
+        aces.hero_cards = cards("Ah Ad").try_into().unwrap();
+        assert_eq!(
+            advice(aces).recommendation,
+            Recommendation::AllIn { total: Chips(200) }
+        );
+
+        let mut late = facing_open_at_simulator_blinds(SMALL_BLIND, 200, 20);
+        late.hero_cards = cards("Ah 5h").try_into().unwrap();
+        late.seats[UNDER_THE_GUN as usize].status = SeatStatus::Folded;
+        late.seats[BUTTON as usize] = seat(180, 20, SeatStatus::Active);
+        late.history = vec![raise(BUTTON, 20)];
+        assert_eq!(
+            advice(late).recommendation,
+            Recommendation::AllIn { total: Chips(200) }
+        );
+
+        let mut short = facing_open_at_simulator_blinds(SMALL_BLIND, 200, 20);
+        short.hero_cards = cards("Ah 5h").try_into().unwrap();
+        short.seats[HIJACK as usize].status = SeatStatus::SittingOut;
+        assert_eq!(
+            advice(short).recommendation,
+            Recommendation::AllIn { total: Chips(200) }
+        );
+    }
+
+    fn cutoff_facing_three_bet(
+        hand: &str,
+        hero: u64,
+        opponent: u64,
+        open: u64,
+        three_bet: u64,
+    ) -> TableSetup {
+        let mut setup = facing_cutoff_open_then_button_three_bet(hand);
+        setup.blinds.small = Chips(5);
+        setup.blinds.big = Chips(10);
+        setup.seats[SMALL_BLIND as usize] = seat(375, 5, SeatStatus::Folded);
+        setup.seats[BIG_BLIND as usize] = seat(370, 10, SeatStatus::Folded);
+        setup.seats[CUTOFF as usize] = seat(hero - open, open, SeatStatus::Active);
+        setup.seats[BUTTON as usize] = seat(opponent - three_bet, three_bet, SeatStatus::Active);
+        setup.history = vec![raise(CUTOFF, open), raise(BUTTON, three_bet)];
+        setup
+    }
+
+    #[test]
+    fn opener_minimum_four_bet_checks_both_starting_stacks() {
+        for (three_bet, minimum_stack, target) in [(63, 310, 101), (75, 380, 125)] {
+            for stack in [minimum_stack - 1, minimum_stack, 395, 400, 401] {
+                for (hero, opponent) in [(stack, 400), (400, stack)] {
+                    let result = advice(cutoff_facing_three_bet(
+                        "Ah Ad", hero, opponent, 25, three_bet,
+                    ));
+                    if (minimum_stack..=400).contains(&stack) {
+                        assert_eq!(
+                            result.recommendation,
+                            Recommendation::RaiseTo {
+                                total: Chips(target)
+                            }
+                        );
+                        assert_eq!(result.if_reraised, Some(PlannedResponse::ReRaise));
+                    } else {
+                        assert_eq!(
+                            result.recommendation,
+                            Recommendation::AllIn { total: Chips(hero) }
+                        );
+                        assert_eq!(result.if_reraised, None);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn smaller_four_bet_keeps_hand_selection_and_the_five_bet_plan() {
+        for (hand, recommendation, plan) in [
+            (
+                "Ah 5h",
+                Recommendation::RaiseTo { total: Chips(125) },
+                Some(PlannedResponse::Fold),
+            ),
+            ("Th Td", Recommendation::Call { amount: Chips(50) }, None),
+            ("Ah Jd", Recommendation::Fold, None),
+        ] {
+            let result = advice(cutoff_facing_three_bet(hand, 380, 380, 25, 75));
+            assert_eq!(result.recommendation, recommendation);
+            assert_eq!(result.if_reraised, plan);
+        }
+    }
+
+    #[test]
+    fn minimum_four_bet_excludes_other_sizes_callers_and_short_tables() {
+        let shove = Recommendation::AllIn { total: Chips(380) };
+        for (open, three_bet) in [(20, 63), (30, 75), (25, 62), (25, 64), (25, 74), (25, 76)] {
+            assert_eq!(
+                advice(cutoff_facing_three_bet("Ah Ad", 380, 380, open, three_bet)).recommendation,
+                shove
+            );
+        }
+        let setup = cutoff_facing_three_bet("Ah Ad", 380, 380, 25, 75);
+        let mut short = setup.clone();
+        short.seats[UNDER_THE_GUN as usize].status = SeatStatus::SittingOut;
+        assert_eq!(advice(short).recommendation, shove);
+
+        let mut limped = setup.clone();
+        limped.history.insert(
+            0,
+            RecordedAction {
+                seat: SeatIndex(HIJACK),
+                street: Street::Preflop,
+                action: PlayerAction::Call { to: Chips(10) },
+            },
+        );
+        assert_eq!(advice(limped).recommendation, shove);
+
+        let mut cold = setup;
+        cold.seats[SMALL_BLIND as usize].status = SeatStatus::Active;
+        cold.hero = SeatIndex(SMALL_BLIND);
+        assert_eq!(advice(cold.clone()).recommendation, shove);
+        cold.hero = SeatIndex(CUTOFF);
+        cold.seats[SMALL_BLIND as usize] = seat(305, 75, SeatStatus::Active);
+        cold.history.push(RecordedAction {
+            seat: SeatIndex(SMALL_BLIND),
+            street: Street::Preflop,
+            action: PlayerAction::Call { to: Chips(75) },
+        });
+        assert_eq!(advice(cold).recommendation, shove);
+    }
+
+    #[test]
+    fn rounded_minimum_four_bet_still_obeys_the_one_third_limit() {
+        for (stack, expected) in [
+            (62, Recommendation::AllIn { total: Chips(62) }),
+            (63, Recommendation::RaiseTo { total: Chips(21) }),
+        ] {
+            let mut setup = facing_cutoff_open_then_button_three_bet("Ah Ad");
+            setup.seats[CUTOFF as usize] = seat(stack - 5, 5, SeatStatus::Active);
+            setup.seats[BUTTON as usize] = seat(67, 13, SeatStatus::Active);
+            setup.history = vec![raise(CUTOFF, 5), raise(BUTTON, 13)];
+            assert_eq!(advice(setup).recommendation, expected);
         }
     }
 

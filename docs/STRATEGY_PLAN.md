@@ -188,11 +188,12 @@ Sizing rules:
 
 | Spot | Size |
 |---|---|
-| Open | 2.5 bb (small blind 3 bb), plus 1 bb per limper |
-| 3-bet in position | 3 x the open |
-| 3-bet out of position | 3.5 to 4 x the open |
+| Open | 2.5 bb by default. The small blind opens to 3 bb outside heads-up play. With six players dealt in, UTG through the button open to 2 bb at 18 to 20 bb or 23 to 25 bb effective. |
+| Raise over limpers | 3 bb plus 1 bb per limper and another 1 bb out of position |
+| 3-bet in position | 3 times the open by default. With six players dealt in, no limpers and no callers, [use 2.5 times the open](#in-position-three-bets-from-21-to-29-big-blinds) against a 2.5 BB open at 25 to 40 BB effective or an open above 2.5 through 3 BB at 29 to 40 BB effective. [At 41 to 100 BB](#in-position-three-bets-at-41-to-100-big-blinds), the shorter opener can also qualify. |
+| 3-bet out of position | 3.75 times the open by default. [Use 3 times the open](#out-of-position-three-bets-from-25-to-40-big-blinds) at selected six-max depths if the default would leave chips behind. |
 | Squeeze | 3-bet size plus 1 open per caller |
-| 4-bet | 2.2 to 2.5 x the 3-bet; all-in when that commits more than a third of the stack |
+| 4-bet | 2.3 times the 3-bet by default. After a 2.5 BB open, [use the legal minimum in selected six-max spots](#four-bets-from-16-to-40-big-blinds). Go all-in when the raise commits more than a third of the starting stack. |
 
 Chart source: charts are data files (`data/preflop/*.ranges`) loaded at build time. The first version uses the hand-written starting ranges above. A later task generates them with an open-source solver run offline. Candidates are TexasSolver and the `postflop-solver` crate; both are AGPL licensed as far as I know, so they run as separate tools that produce data files and are never linked into the app. The license must be checked before use.
 
@@ -323,7 +324,7 @@ Phases 0 to 5 are implemented in the `poker_agent` crate. The entry point is `ad
 
 Differences from the plan in phases 0 to 3:
 
-- Preflop charts cover 100 big blind play and stacks of 15 big blinds or less (push/fold). Stacks from 16 to 40 big blinds use the 100 big blind charts, and any raise that would commit more than a third of the stack becomes all-in. Dedicated 40 and 20 big blind charts are still to do.
+- Preflop charts cover 100 big blind play and stacks of 15 big blinds or less (push/fold). Stacks from 16 to 40 big blinds use the 100 big blind ranges, with [smaller six-handed opens at 18 to 20 and 23 to 25 big blinds](#checking-the-opening-size-at-17-and-21-through-25-big-blinds). Any raise that would commit more than a third of the stack becomes all-in. Dedicated 40 and 20 big blind charts are still to do.
 - Calling a short-stack all-in is decided by equity against the pusher's estimated range, not by a chart.
 - The precomputed 169 x 169 preflop equity table was not built: Monte Carlo against ranges takes under 1 ms preflop, well inside the budget.
 - Straddles are not modelled.
@@ -1127,3 +1128,938 @@ The host writes a temporary file before replacing the archive. If a write fails,
 Run `cargo test -p poker-helper -p poker_agent` from `poker-helper/src-tauri` and `node --test tests/*.test.mjs` from `poker-helper`. Tests cover hand boundaries, eviction, invalid files, failed writes, selection and exact restoration of the recorded advice. The host enables `serde_json`’s `float_roundtrip` feature because the default parser changed one EV in the last decimal place during a restart test.
 
 In the native Linux app, we recorded preflop and turn steps, restarted and reviewed both steps with all five turn EVs. Navigation left the file unchanged. Repeating the same initial deal created hand 2 and preserved both steps of hand 1.
+
+### Equal-strength hands at the postflop cutoff
+
+The [range filter](../poker-helper/src-tauri/crates/poker_agent/src/postflop/narrowing.rs) used to stop partway through a group of equally strong hands. On a Kc 8d 2s flop, keeping half of AA, QQ and JJ meant keeping all six pairs of aces and whichever three pairs of queens came first after sorting. The choice of suits could change which flushes the opponent could make later.
+
+The filter now gives each pair of queens half its original weight. When the remaining target falls between whole combinations, the filter divides the target by the mean weight of the tied group and rounds the count up. All hands in the group keep the same fraction of their original weight. A strong draw also keeps its usual share of the remainder. For example, a hand that keeps 25% as a made hand and half the rest as a draw retains 62.5% in total.
+
+#### Simulation against five regulars
+
+We compared each version with commit `8271234` on the same decks at 100 big blinds. Each deck was played in all six seat rotations with 12 shards and six threads. A temporary simulator example recorded the hero's combined payout per deck. The intervals below use the mean paired difference in bb/100 plus or minus 1.96 standard errors across decks.
+
+| Version | Seeds | Hands per version | Original | Revised | Paired change (95% interval) | Decks with different payouts |
+|---|---|---:|---:|---:|---:|---:|
+| Split tied weight without rounding | 1, 41, 42 | 180,000 | +31.47 | +30.75 | -0.728 ± 0.567 | 218 of 30,000 |
+| Round up and split | 1, 41, 42 | 180,000 | +31.47 | +31.05 | -0.422 ± 0.407 | 98 of 30,000 |
+| Round up and split, independent check | 43 | 180,000 | +30.81 | +30.73 | -0.079 ± 0.250 | 81 of 30,000 |
+
+We kept rounding to preserve the previous combination count for equal input weights. The first three seeds informed that choice. On seed 43 the interval includes both a small loss and a small gain. The change removes the dependence on suit order at the cutoff. These runs do not establish an increase in win rate.
+
+To repeat the independent matchup on either revision, run `cargo run --release -p poker_sim -- --bot regular --deals 30000 --seed 43 --shards 12 --threads 6` from `poker-helper/src-tauri`. The standard command reports each version's win rate and interval. Computing the paired interval requires the individual deck payouts.
+
+### Opening sizes at 20 and 40 big blinds
+
+The simulator accepts `--stack-bb N` for six-max and heads-up games. All seats start each hand with the same positive whole number of big blinds. Omitting the option keeps the 100 BB default. The seed and deal index determine the cards, and the button moves one seat per deal.
+
+The `opening_sizes` example compares six-handed games against five regulars or five tight opponents (`nit`). It uses the postflop cutoff fix in every run. The reference strategy opens to 2.5 BB from under the gun through the button and 3 BB from the small blind. We tested 2, 2.2 and 3 BB from the first four positions as a group, then 2, 2.5 and 3.5 BB from the small blind separately. The opening ranges stay fixed. Regulars share the advisor's preflop code, so the example keeps their reference opening sizes in every run. Tight opponents use their own strategy.
+
+Each deck gives the hero one turn in each seat. The example replays a hand only when the hero opened from a position under test. Other hands contribute zero to the difference. We sum the six payout differences per deck and report the change in big blinds per 100 hands across all positions. Each ± value is 1.96 standard errors across decks. These 95% intervals apply to individual comparisons, without correction for testing multiple sizes. Runs with the same seed share cards across depths.
+
+Run from `poker-helper/src-tauri`. Arguments are stack in BB, seed, number of decks and opponent.
+
+```bash
+for depth in 18 19 20 40; do
+  RAYON_NUM_THREADS=6 cargo run --release -p poker_sim --example opening_sizes -- "$depth" 50 20000 regular
+done
+RAYON_NUM_THREADS=6 cargo run --release -p poker_sim --example opening_sizes -- 20 47 10000 nit
+```
+
+#### Choosing a size
+
+At 20 BB, the first 5,000 decks against regulars (seed 44) gave an inconclusive result for the 2 BB open. Three fresh runs favored it. A 2.2 BB open also improved on 2.5 BB. The experiment did not establish which smaller size was better. We chose 2 BB because the gain repeated and the minimum raise works in whole chips at any blind level.
+
+| Stack | Opponents | Seed | Hands | 2 BB vs 2.5 BB | 2.2 BB vs 2.5 BB |
+|---:|---|---:|---:|---:|---:|
+| 20 BB | regular | 44 | 30,000 | -0.466 ± 0.921 | -0.218 ± 0.808 |
+| 20 BB | regular | 45 | 90,000 | +0.774 ± 0.514 | +0.787 ± 0.443 |
+| 20 BB | regular | 46 | 120,000 | +0.565 ± 0.438 | +0.497 ± 0.400 |
+| 20 BB | regular | 47 | 120,000 | +0.694 ± 0.402 | +0.574 ± 0.371 |
+| 20 BB | nit | 45 | 30,000 | +0.437 ± 0.861 | +0.468 ± 0.574 |
+| 20 BB | nit | 47 | 60,000 | +0.606 ± 0.521 | +0.306 ± 0.290 |
+| 40 BB | regular | 44 | 30,000 | -0.118 ± 1.150 | -0.205 ± 0.815 |
+| 40 BB | regular | 45 | 90,000 | +0.472 ± 0.598 | +0.189 ± 0.451 |
+| 40 BB | regular | 46 | 120,000 | -0.354 ± 0.553 | -0.013 ± 0.440 |
+| 40 BB | nit | 45 | 30,000 | +1.009 ± 1.212 | +0.755 ± 0.780 |
+
+At 40 BB, opening to 2.5 BB from the small blind gained 0.536 ± 0.375 bb/100 against regulars on seed 44. The two follow-ups measured -0.087 ± 0.237 and -0.135 ± 0.177. We kept the 3 BB small blind open.
+
+We also checked the 2 BB open against regulars below 20 BB. Over 24,000 hands per depth on seed 48, the changes at 16, 18 and 19 BB were -0.092 ± 0.810, -0.401 ± 0.876 and +0.361 ± 0.787 bb/100. On 72,000 fresh hands per depth (seed 49), the changes were +0.898 ± 0.580 at 18 BB and +0.792 ± 0.563 at 19 BB.
+
+#### Final check against regulars
+
+Seed 50 used the same 20,000 fresh decks at all four depths. The table compares a 2 BB open with 2.5 BB from under the gun through the button. The last column pools all regular runs at each depth, including the initial tests. We reconstructed the pooled mean and variance from the deck counts and rounded results above, so the combined intervals are approximate.
+
+| Stack | Seed 50 change in bb/100 | All seeds | Total hands | Combined change in bb/100 |
+|---:|---:|---|---:|---:|
+| 18 BB | +0.398 ± 0.437 | 48, 49, 50 | 216,000 | +0.48 ± 0.33 |
+| 19 BB | +0.475 ± 0.415 | 48, 49, 50 | 216,000 | +0.57 ± 0.31 |
+| 20 BB | +0.481 ± 0.440 | 44, 45, 46, 47, 50 | 480,000 | +0.55 ± 0.22 |
+| 40 BB | +0.430 ± 0.568 | 44, 45, 46, 50 | 360,000 | +0.13 ± 0.32 |
+
+At 18 BB, the final interval includes zero, although the combined result favors the smaller open. At 40 BB, neither the final run nor the combined result establishes a gain. A 3.5 BB small blind open gained 0.169 ± 0.131 bb/100 at 40 BB on seed 50, but the earlier runs did not confirm that result.
+
+This first test led us to use a 2 BB open from under the gun through the button with six players dealt in and an effective stack of 18 to 20 BB inclusive. Effective stack is the smaller of the hero's stack and the largest remaining opponent's stack at the start of the street. The simulations used equal stacks and bots. They do not measure results against people or with uneven stacks. The small blind, raises over limpers and opening ranges stay unchanged.
+
+### Checking the opening size at 17 and 21 through 25 big blinds
+
+We compared a 2 BB open with 2.5 BB at each whole depth just outside the original 18 to 20 BB rule. We used the [same six-handed replay](#opening-sizes-at-20-and-40-big-blinds) with equal stacks. Only the hero's first raise in an unopened pot from under the gun through the button varied. The other sizes printed by the example played no part in this decision.
+
+Each depth used 60,000 hands against regulars on seed 51, another 120,000 on seed 52 and 60,000 against tight opponents on seed 53. Each deck counts as one observation across its six seat rotations. We used the same decks at every depth within a seed, so results at different depths can move together.
+
+Run from `poker-helper/src-tauri`.
+
+```bash
+cargo build --release -p poker_sim --example opening_sizes
+for depth in 17 21 22 23 24 25; do
+  target/release/examples/opening_sizes "$depth" 51 10000 regular
+  target/release/examples/opening_sizes "$depth" 52 20000 regular
+  target/release/examples/opening_sizes "$depth" 53 10000 nit
+done
+```
+
+The table gives the change in bb/100 across all hands. Positive values favor the 2 BB open. Each single run shows its 95% margin. The combined column pools the regulars' deck counts, means and variances from the rounded simulator output. Its margin uses 2.64 standard errors to allow for six comparisons (Bonferroni correction at 5%). The tight opponents provide a separate check.
+
+| Stack | Regulars, seed 51 | Regulars, seed 52 | Regulars combined, adjusted | Tight opponents, seed 53 |
+|---:|---:|---:|---:|---:|
+| 17 BB | +0.502 ± 0.413 | +0.166 ± 0.336 | +0.278 ± 0.354 | +1.738 ± 0.517 |
+| 21 BB | +0.372 ± 0.686 | -0.100 ± 0.511 | +0.057 ± 0.552 | -0.108 ± 0.547 |
+| 22 BB | +0.313 ± 0.726 | -0.108 ± 0.521 | +0.032 ± 0.570 | -0.179 ± 0.570 |
+| 23 BB | +0.743 ± 1.018 | +1.241 ± 0.726 | +1.075 ± 0.796 | -0.368 ± 0.618 |
+| 24 BB | +0.848 ± 1.048 | +1.567 ± 0.759 | +1.327 ± 0.828 | -0.273 ± 0.504 |
+| 25 BB | +1.711 ± 1.162 | +2.442 ± 0.853 | +2.198 ± 0.926 | -0.092 ± 0.526 |
+
+At 17 BB, the regulars' adjusted interval included zero. We checked that depth separately on 300,000 fresh hands against regulars (seed 54). The change was +0.036 ± 0.212 bb/100. The gain against tight opponents alone did not justify changing the default.
+
+At 21 and 22 BB the two regular runs disagreed on the sign of the change. At 23, 24 and 25 BB both runs favored 2 BB, and the combined intervals excluded zero. The first run against tight opponents leaned the other way, so we played 120,000 more hands per depth against tight opponents (seed 55). The changes were +0.445 ± 0.471, +0.364 ± 0.427 and +0.202 ± 0.422 bb/100 respectively. Across both runs against tight opponents, the changes were +0.17 ± 0.38, +0.15 ± 0.33 and +0.10 ± 0.33 bb/100. All three 95% intervals include zero.
+
+```bash
+target/release/examples/opening_sizes 17 54 50000 regular
+for depth in 23 24 25; do
+  target/release/examples/opening_sizes "$depth" 55 20000 nit
+done
+```
+
+We kept the 18 to 20 BB rule and added a separate 23 to 25 BB range. The advisor uses 2 BB inside either range, including fractional depths between the tested endpoints. It keeps 2.5 BB at 17 BB, between 20 and 23 BB, and above 25 BB. The change applies only when six players were dealt in and the hero opens from under the gun through the button. It leaves the small blind, raises over limpers and hand selection unchanged.
+
+The gain at 23 to 25 BB depends on the opponent model. Regulars use the advisor's preflop re-raise rules. For example, with no callers, an in-position 3-bet against 2.5 BB targets 7.5 BB. That exceeds one third of a 22 BB stack, so the regular goes all-in. At 23 BB the regular can raise to 7.5 BB and keep chips behind. The comparison measures the result of playing against these rules. It does not isolate the effect of this threshold or establish a gain against human opponents.
+
+### Three-bets and all-ins at 20 and 40 big blinds
+
+This first test led us to 3-bet in position to 2.5 times an opening raise of 2.5 to 3 BB at 40 BB effective. The [follow-up](#in-position-three-bets-from-30-to-40-big-blinds) covers the lower boundary. Six players must have been dealt in, and nobody may have limped or called. With a 10-chip big blind and a 25-chip open, that gives a raise to 63 chips after rounding. We kept the 20 BB strategy, out-of-position sizes, squeezes and the one-third all-in threshold.
+
+#### What the replay changes
+
+The reference strategy targets three times the open in position and 3.75 times out of position. A target above one third of the starting stack becomes an all-in. At 20 BB facing a 2 BB open, the in-position target is 6 BB. The out-of-position target of 7.5 BB becomes a shove.
+
+The `three_bet_sizes` example keeps the hero's hand selection and compares three fixed multiples and an immediate shove separately in each position. The fixed multiples bypass the automatic shove for that decision. The replay skips unchanged decisions and excludes squeezes, calls and later re-raises. Both sizing examples keep the reference 3-bet policy for the baseline and for regular opponents, who normally share the advisor's preflop logic. Tight opponents use their own rules.
+
+Each deck rotates the hero through all six seats. We sum the payout differences across those rotations before calculating the mean and 95% margin across decks. Results are in bb/100 across all hands, including hands where nothing changed. Each interval describes a single comparison. We used fresh decks to check the choices that looked promising in the initial runs.
+
+#### Results against five regulars
+
+The first 30,000 hands at each depth (seed 56) suggested keeping the 3x raise in position at 20 BB even when the advisor would shove. The gain of +0.257 ± 0.190 did not repeat on seeds 57 and 58 (-0.106 ± 0.159 and -0.042 ± 0.171). At 40 BB, the smaller in-position raise gained +0.068 ± 0.118 and +0.064 ± 0.074 on those two seeds. We checked both depths again on 300,000 fresh hands each (seed 60).
+
+| Position | Candidate | 20 BB change | 40 BB change |
+|---|---|---:|---:|
+| In position | 2.5x | -0.070 ± 0.110 | +0.118 ± 0.072 |
+| In position | 3x | -0.161 ± 0.106 | Same action |
+| In position | 3.5x | -0.232 ± 0.110 | +0.018 ± 0.108 |
+| In position | All-in | +0.004 ± 0.187 | +0.051 ± 0.458 |
+| Out of position | 3x | -0.113 ± 0.301 | -0.005 ± 0.209 |
+| Out of position | 3.75x | -0.119 ± 0.283 | Same action |
+| Out of position | 4.5x | -0.238 ± 0.262 | -0.213 ± 0.123 |
+| Out of position | All-in | Same action | -0.059 ± 0.624 |
+
+At 20 BB the reference strategy shoved on 484 of 2,345 in-position 3-bets and all 3,776 out-of-position 3-bets. At 40 BB it shoved on none of them. The 2.5x in-position raise at 40 BB also gained +0.215 ± 0.202 against tight opponents over 120,000 hands (seed 59).
+
+#### Independent check at 40 BB
+
+On seed 61, the 2.5x in-position raise gained +0.068 ± 0.067 against regulars and +0.165 ± 0.130 against tight opponents, with 300,000 hands per matchup. The margin against regulars comes close to zero. A direct run of the updated advisor against the tight bots returned +16.9 bb/100, consistent with the replay's baseline of +16.703 plus the change of +0.165.
+
+These games used equal starting stacks. Regulars opened to 2.5 BB or 3 BB and tight opponents opened to 3 BB. The advisor interpolates between those opening sizes and uses effective stack for uneven stacks. The experiment did not test nearby stack depths, uneven stacks or human opponents.
+
+#### Reproduce the comparison
+
+Run from `poker-helper/src-tauri`. Arguments are stack in BB, seed, deck count and opponent. Each group reports its number of 3-bets, how many were all-in under the reference policy and each candidate's change from that policy.
+
+```bash
+cargo build --release -p poker_sim --bins --examples
+for depth in 20 40; do
+  for bot in regular nit; do
+    target/release/examples/three_bet_sizes "$depth" 56 5000 "$bot"
+  done
+  for seed in 57 58; do
+    target/release/examples/three_bet_sizes "$depth" "$seed" 20000 regular
+  done
+  target/release/examples/three_bet_sizes "$depth" 59 20000 nit
+  target/release/examples/three_bet_sizes "$depth" 60 50000 regular
+done
+for bot in regular nit; do
+  target/release/examples/three_bet_sizes 40 61 50000 "$bot"
+done
+target/release/poker_sim --bot nit --stack-bb 40 --seed 61 --deals 50000
+```
+
+### In-position three-bets from 30 to 40 big blinds
+
+This test supported a 3-bet to 2.5 times the open at 30 through 40 BB effective with six players dealt in. The hero must be in position facing a 2.5 to 3 BB open with no limpers or callers. For example, with 35 BB effective and a 10-chip big blind, a 25-chip open gives a raise to 63 chips. The [next test](#in-position-three-bets-from-21-to-29-big-blinds) checked shorter stacks. The out-of-position size, hand selection and preflop all-in threshold stay unchanged.
+
+We first compared 2.5 times the open with 3 times at 30, 35, 38 and 39 BB. The full replay used 20,000 and 50,000 decks against regulars (seeds 62 and 63) and 30,000 against tight opponents (seed 64). The first run alone was inconclusive at all four depths. A larger run on fresh decks (seeds 65 and 66) still left the effect against regulars unclear at 38 and 39 BB.
+
+#### Final comparison on fresh decks
+
+At each depth, regulars played one million decks on seed 67 and tight opponents played 500,000 on seed 68. We also checked 40 BB and every whole depth between the initial test points before extending the rule. All seats had equal starting stacks. Each deck gives the hero all six positions. The same seed reuses the deals across depths, so results at different depths are correlated.
+
+The table reports the paired change in bb/100 across all hands, including unchanged hands, with a 95% margin per comparison. Positive values favor 2.5 times the open. Each deck contributes one observation, the combined change in the six payouts.
+
+| Effective stack | Five regulars | Five tight opponents |
+|---:|---:|---:|
+| 30 BB | +0.102 ± 0.016 | -0.015 ± 0.030 |
+| 31 BB | +0.088 ± 0.014 | -0.024 ± 0.030 |
+| 32 BB | +0.086 ± 0.014 | -0.011 ± 0.030 |
+| 33 BB | +0.070 ± 0.018 | -0.011 ± 0.031 |
+| 34 BB | +0.067 ± 0.019 | +0.007 ± 0.030 |
+| 35 BB | +0.063 ± 0.018 | +0.007 ± 0.030 |
+| 36 BB | +0.063 ± 0.019 | +0.051 ± 0.034 |
+| 37 BB | +0.049 ± 0.020 | +0.069 ± 0.032 |
+| 38 BB | +0.042 ± 0.021 | +0.087 ± 0.027 |
+| 39 BB | +0.054 ± 0.017 | +0.197 ± 0.039 |
+| 40 BB | +0.048 ± 0.018 | +0.207 ± 0.039 |
+
+Against regulars, all eleven gains remain positive after a Bonferroni correction for eleven depths at 5% (2.84 standard errors per comparison). Against tight opponents the individual intervals include zero from 30 through 35 BB. We used the regulars as the primary comparison. The rule interpolates between the tested whole depths and uses effective stack at uneven tables. These results do not establish a gain against people or with uneven stacks.
+
+#### How to repeat the run
+
+The `--in-position-2.5x` option compares just the smaller in-position raise. A first pass uses the opponents' preflop actions and checks which seats would 3-bet in position as the hero. An eligible hero has yet to act, so all earlier actions belong to opponents. The simulator replays only those seat rotations with both sizes and records zero change for the rest. The first pass contributes no payout.
+
+At every depth the comparison included 46,415 eligible rotations against regulars and 12,662 against tight opponents. The focused run matched the full replay's eligible counts and reported differences on all twelve initial combinations of depth, seed and opponent. Tests also compare each selected deck's payout change with the full replay.
+
+Run from `poker-helper/src-tauri`. Omit the last flag for the full comparison of all sizes.
+
+```bash
+cargo build --release -p poker_sim --example three_bet_sizes
+for depth in 30 31 32 33 34 35 36 37 38 39 40; do
+  target/release/examples/three_bet_sizes "$depth" 67 1000000 regular --in-position-2.5x
+  target/release/examples/three_bet_sizes "$depth" 68 500000 nit --in-position-2.5x
+done
+```
+
+### In-position three-bets from 21 to 29 big blinds
+
+The advisor uses the following totals when six players were dealt in, the hero has position on the opener and nobody limped or called. It still rounds to whole chips and goes all-in if the raise commits more than a third of the starting stack.
+
+| Effective stack | Open that qualifies for a 2.5x 3-bet | Other opens |
+|---|---|---|
+| 21 BB to below 25 BB | None | 3x |
+| 25 BB to below 29 BB | Exactly 2.5 BB | 3x |
+| 29 through 40 BB | 2.5 to 3 BB inclusive | 3x |
+
+With blinds of 5 and 10 and a stack of 270 chips, a 25-chip open now gets a raise to 63 chips. A 30-chip open still gets a raise to 90 chips. At 260 chips, that same 90-chip target would commit more than a third of the stack, so the advisor shoves. The tests left hand selection, out-of-position raises and squeezes unchanged.
+
+#### Separating the opening size from the opponent
+
+The original replay forced a 2.5x raise even over a 2 BB open and even if the automatic all-in rule would apply. At 23 to 25 BB the regular bots often opened to 2 BB, while tight bots opened to 3 BB. We added separate results for 2.5 BB and 3 BB opens and kept the one-third threshold in both. At 21 and 22 BB both multipliers shove over a 3 BB open, so the change there is zero.
+
+We first checked 50,000 decks per depth and opponent on seed 69. The original unconditional results matched the earlier simulator at all nine depths. With each bot's usual opens, the larger runs used one million decks against regulars (seed 70) and 500,000 against tight opponents (seed 71). We checked 26 through 29 BB again on one million fresh decks per opponent (seeds 72 and 73). At 27 and 28 BB, changing the response to a 3 BB open cost 0.145 ± 0.039 and 0.132 ± 0.036 bb/100 against tight bots on seed 73.
+
+We then held the opponents' opening amount fixed in both versions, keeping their hand selection and later decisions under the same policy. We screened 500,000 decks per matchup on seed 74 and checked the results on fresh decks. The final runs used one million decks per depth and opponent for each opening size, with six seat rotations per deck. We reused a seed across depths, so the results across rows are correlated.
+
+#### Results with fixed opening amounts
+
+Each cell gives the paired change in bb/100 across all hands with an individual 95% margin. Positive values favor the 2.5x 3-bet. Seed 75 used a 2.5 BB open and seed 76 used a 3 BB open. The same seed gives the same cards across stack depths. These are separate comparisons, not independent samples to pool across rows.
+
+| Stack | 2.5 BB open, regulars | 2.5 BB open, tight | 3 BB open, regulars | 3 BB open, tight |
+|---:|---:|---:|---:|---:|
+| 23 BB | +0.079 ± 0.010 | -0.104 ± 0.029 | -0.048 ± 0.056 | +0.141 ± 0.061 |
+| 24 BB | +0.087 ± 0.009 | -0.116 ± 0.031 | -0.025 ± 0.059 | +0.167 ± 0.063 |
+| 25 BB | +0.100 ± 0.011 | -0.010 ± 0.017 | -0.003 ± 0.062 | +0.050 ± 0.072 |
+| 26 BB | +0.117 ± 0.014 | -0.009 ± 0.018 | +0.019 ± 0.064 | +0.057 ± 0.075 |
+| 27 BB | +0.114 ± 0.014 | 0.000 ± 0.018 | +0.110 ± 0.011 | -0.155 ± 0.038 |
+| 28 BB | +0.110 ± 0.016 | +0.001 ± 0.018 | +0.103 ± 0.012 | -0.125 ± 0.035 |
+| 29 BB | +0.102 ± 0.015 | +0.012 ± 0.018 | +0.110 ± 0.013 | +0.013 ± 0.020 |
+
+We used regulars as the primary comparison and checked for repeated losses against tight opponents. Facing 2.5 BB at 23 and 24 BB, the smaller raise gained against regulars but lost against tight bots on both seeds 74 and 75. At 25 through 29 BB, the gains against regulars repeated and the tight-bot intervals included zero.
+
+Facing 3 BB, the gain against regulars was uncertain through 26 BB. The losses against tight bots at 27 and 28 BB repeated on fresh deals. At 29 BB the smaller raise gained against regulars without a clear loss against tight bots. We extended the [existing 30 to 40 BB rule](#in-position-three-bets-from-30-to-40-big-blinds) down to 29 BB and limited the shorter-stack adjustment to an exact 2.5 BB open.
+
+The advisor applies these cutoffs to fractional effective stacks. The simulator used whole depths, equal stacks and bots. The tests do not establish the effect against human opponents or uneven stacks.
+
+#### Reproduce the fixed-size checks
+
+Run from `poker-helper/src-tauri`. The last flag fixes opponents' opening amount without changing which hands they open. Omit it for their usual openings. The `2.5x` line reports the unconditional experiment. The `Facing` lines and `Both open sizes` keep the one-third all-in rule and exclude 2 BB opens. The count of changes distinguishes an unchanged action from a change that happens to give the same payout.
+
+```bash
+cargo build --release -p poker_sim --example three_bet_sizes
+for depth in 23 24 25 26 27 28 29; do
+  for bot in regular nit; do
+    target/release/examples/three_bet_sizes "$depth" 75 1000000 "$bot" --in-position-2.5x --open-bb=2.5
+    target/release/examples/three_bet_sizes "$depth" 76 1000000 "$bot" --in-position-2.5x --open-bb=3
+  done
+done
+```
+
+### Out-of-position three-bets from 25 to 40 big blinds
+
+With six players dealt in, no limpers and no callers, the advisor can now 3-bet to three times the open out of position. The open must match an amount in the table exactly. Both ends of each effective stack range are inclusive.
+
+| Open | Effective stack | Raise to |
+|---|---|---|
+| 2 BB | 25 to 32 BB | 6 BB |
+| 2.5 BB | 29 to 38 BB | 7.5 BB |
+| 3 BB | 34 to 40 BB | 9 BB |
+
+The default is still 3.75 times the open, plus one open per caller. If the rounded default would commit more than one third of the hero's starting stack, the advisor keeps the shove. For example, with blinds of 1 and 2, a 6-chip open at 34 BB gives a default of 22.5 chips. Rounding to 23 puts the raise above one third of 68, so the hero still shoves. With blinds of 5 and 10 the corresponding default of 113 chips fits within one third of 340 and the advisor raises to 90.
+
+#### How we chose the sizes
+
+We compared 3x, 3.5x, 4x and 4.5x with the 3.75x reference at each whole depth from 25 through 40 BB. Each candidate kept the one-third all-in rule. The first run used the bots' normal opens, seed 77 and 100,000 decks per opponent and depth. Against regulars at 32 BB, the changes in bb/100 were +0.231 ± 0.081, +0.064 ± 0.049, -0.069 ± 0.037 and +0.049 ± 0.358 respectively. We took 3x forward because it also led at most other depths against regulars.
+
+Regulars usually open to 2 BB at 25 BB and 2.5 BB at the deeper stacks. Tight bots open to 3 BB. We replayed each opening amount against both bots without changing which hands they open. Each cell below gives the change in bb/100 for 3x versus the reference, with an individual 95% confidence interval. The replay sums paired payout differences across all six hero seats per deck. Seats where the decision stays the same contribute zero. A 3 BB open at 25 and 26 BB leaves both strategies shoving.
+
+| Stack | 2 BB regular | 2 BB tight | 2.5 BB regular | 2.5 BB tight | 3 BB regular | 3 BB tight |
+|---|---:|---:|---:|---:|---:|---:|
+| 25 BB | +0.121 ± 0.039 | +0.002 ± 0.030 | -0.315 ± 0.177 | +0.274 ± 0.170 | Same shove | Same shove |
+| 26 BB | +0.145 ± 0.049 | +0.012 ± 0.039 | -0.289 ± 0.185 | +0.289 ± 0.178 | Same shove | Same shove |
+| 27 BB | +0.147 ± 0.050 | +0.039 ± 0.036 | -0.273 ± 0.193 | +0.293 ± 0.185 | -0.573 ± 0.212 | +0.242 ± 0.170 |
+| 28 BB | +0.152 ± 0.052 | +0.043 ± 0.038 | -0.246 ± 0.201 | +0.299 ± 0.192 | -0.556 ± 0.221 | +0.196 ± 0.191 |
+| 29 BB | +0.140 ± 0.053 | +0.056 ± 0.032 | +0.186 ± 0.047 | -0.046 ± 0.085 | -0.557 ± 0.230 | +0.165 ± 0.216 |
+| 30 BB | +0.139 ± 0.065 | +0.102 ± 0.054 | +0.178 ± 0.048 | -0.022 ± 0.041 | -0.547 ± 0.239 | +0.155 ± 0.225 |
+| 31 BB | +0.132 ± 0.074 | +0.185 ± 0.074 | +0.184 ± 0.048 | -0.018 ± 0.041 | -0.571 ± 0.248 | +0.172 ± 0.233 |
+| 32 BB | +0.145 ± 0.079 | +0.210 ± 0.074 | +0.186 ± 0.048 | -0.005 ± 0.043 | -0.558 ± 0.257 | +0.183 ± 0.241 |
+| 33 BB | +0.134 ± 0.084 | +0.201 ± 0.079 | +0.187 ± 0.051 | -0.001 ± 0.044 | -0.543 ± 0.267 | +0.193 ± 0.249 |
+| 34 BB | +0.105 ± 0.088 | +0.183 ± 0.085 | +0.182 ± 0.052 | -0.003 ± 0.046 | +0.207 ± 0.065 | -0.086 ± 0.137 |
+| 35 BB | +0.082 ± 0.094 | +0.192 ± 0.087 | +0.175 ± 0.056 | +0.002 ± 0.044 | +0.205 ± 0.068 | +0.029 ± 0.042 |
+| 36 BB | +0.080 ± 0.099 | +0.203 ± 0.089 | +0.183 ± 0.057 | +0.009 ± 0.044 | +0.217 ± 0.067 | +0.015 ± 0.048 |
+| 37 BB | +0.082 ± 0.090 | +0.151 ± 0.075 | +0.152 ± 0.067 | +0.038 ± 0.064 | +0.222 ± 0.069 | +0.020 ± 0.049 |
+| 38 BB | +0.080 ± 0.096 | +0.250 ± 0.098 | +0.111 ± 0.078 | +0.133 ± 0.075 | +0.238 ± 0.072 | +0.035 ± 0.050 |
+| 39 BB | +0.027 ± 0.117 | +0.482 ± 0.136 | +0.084 ± 0.080 | +0.138 ± 0.077 | +0.252 ± 0.069 | +0.023 ± 0.050 |
+| 40 BB | +0.005 ± 0.119 | +0.523 ± 0.137 | +0.031 ± 0.084 | +0.158 ± 0.077 | +0.220 ± 0.070 | +0.027 ± 0.050 |
+
+Replacing a shove with 3x lost against regulars at 25 through 28 BB facing 2.5 BB and at 27 through 33 BB facing 3 BB. We kept those shoves even where tight bots favored the smaller raise.
+
+#### Checks on fresh deals
+
+We looked for a gain against regulars that held up on fresh deals and no clear loss against tight bots. The table shows selected checks near the cutoffs. The 2 BB and 2.5 BB upper limits are conservative choices. At some deeper stacks the smaller raise gained against tight bots, but the regular results were inconclusive.
+
+| Open | Stack | Seed | Regular, bb/100 | Tight, bb/100 |
+|---|---|---|---:|---:|
+| 2 BB | 30 BB | 81 | +0.077 ± 0.048 | +0.084 ± 0.045 |
+| 2 BB | 32 BB | 83 | +0.072 ± 0.059 | Not rerun |
+| 2 BB | 33 BB | 83 | +0.035 ± 0.062 | Not rerun |
+| 2 BB | 34 BB | 82 | +0.000 ± 0.051 | Not rerun |
+| 2.5 BB | 29 BB | 81 | +0.145 ± 0.048 | -0.009 ± 0.086 |
+| 2.5 BB | 38 BB | 83 | +0.081 ± 0.070 | Not rerun |
+| 2.5 BB | 39 BB | 83 | +0.069 ± 0.072 | Not rerun |
+| 2.5 BB | 40 BB | 82 | +0.027 ± 0.059 | Not rerun |
+| 3 BB | 34 BB | 81 | +0.192 ± 0.057 | -0.052 ± 0.127 |
+| 3 BB | 37 BB | 81 | +0.226 ± 0.054 | -0.019 ± 0.042 |
+| 3 BB | 40 BB | 81 | +0.212 ± 0.058 | +0.008 ± 0.044 |
+
+These intervals do not account for testing several sizes and depths. Runs with the same seed reuse the deals across depths. The tests used equal stacks and bots. They do not measure results against people or with uneven stacks. The advisor applies the ranges to fractional effective stacks as well.
+
+#### Reproduce the out-of-position checks
+
+Run these commands in Bash from `poker-helper/src-tauri`. The focused modes keep the reference 3-bet sizes for the baseline and for regular opponents. They count changed actions even if both hands pay the same amount.
+
+```bash
+cargo build --release -p poker_sim --example three_bet_sizes
+sim=target/release/examples/three_bet_sizes
+for bot in regular nit; do
+  for depth in {25..40}; do
+    "$sim" "$depth" 77 100000 "$bot" --out-of-position
+    "$sim" "$depth" 78 250000 "$bot" --out-of-position-3x --open-bb=2.5
+    deals=150000
+    if (( depth == 25 )); then deals=250000; fi
+    "$sim" "$depth" 79 "$deals" "$bot" --out-of-position-3x --open-bb=2
+    if (( depth >= 27 )); then
+      "$sim" "$depth" 80 200000 "$bot" --out-of-position-3x --open-bb=3
+    fi
+  done
+  for pair in 2:30 2:35 2:40 2.5:29 2.5:40 3:34 3:37 3:40; do
+    "$sim" "${pair#*:}" 81 250000 "$bot" --out-of-position-3x --open-bb="${pair%:*}"
+  done
+done
+for pair in 2:34 2:35 2.5:40; do
+  "$sim" "${pair#*:}" 82 500000 regular --out-of-position-3x --open-bb="${pair%:*}"
+done
+for pair in 2:{28..33} 2.5:{37..39}; do
+  "$sim" "${pair#*:}" 83 300000 regular --out-of-position-3x --open-bb="${pair%:*}"
+done
+```
+
+### Three-bets with uneven stacks
+
+We kept the [in-position](#in-position-three-bets-from-21-to-29-big-blinds) and [out-of-position](#out-of-position-three-bets-from-25-to-40-big-blinds) sizing rules. The combined gain against regular bots held up on fresh deals in five six-max layouts. Against tight bots the combined gain cleared zero in three layouts. The other two intervals included zero.
+
+The simulator accepts one depth for the table or a comma-separated list of whole big blinds in seat order. Each hand resets the stacks. On a given deck the cards, button and stack at each seat stay fixed through all six rotations. Each player gets each stack once. The button advances on the next deck. This measures the hero across the table, not a single hero stack held constant against five opponents.
+
+The `three_bet_sizes` example with `--table-depth` reproduces this experiment using the table's effective stack. Use `--current` to include the later adjustments [in position](#in-position-three-bets-at-41-to-100-big-blinds) and [in the small blind](#out-of-position-three-bets-at-41-to-100-big-blinds). Both modes compare against the reference sizes of 3 times the open in position and 3.75 times out of position. Both strategies use the same opening decisions, hand selection and one-third all-in rule. Regular opponents keep the reference 3-bet sizes in both runs. Tight bots use their own strategy.
+
+The replay finds the seats where the hero would choose a different action, then plays both versions from the start for those seats. Other seats contribute zero to the difference. It sums the chip differences across rotations before computing the mean and 95% margin per deck. The position and opener-stack breakdowns each account for the same total. A covering opener started with at least as many chips as the hero. The advisor measures effective stack against the largest remaining opponent, who can be someone other than the opener.
+
+#### Results with uneven stacks
+
+We used 200,000 decks per layout and bot on seed 85, then one million fresh decks on seed 86. The table gives the seed 86 change in bb/100 across all hands with individual 95% margins. Positive values favor the current rules. The first two layouts use the same stacks in different seat orders. Layouts share deals within a seed, so their results are correlated.
+
+| Starting BB in seat order | Regular, in position | Regular, out of position | Regular, combined | Tight, combined |
+|---|---:|---:|---:|---:|
+| 20,40,25,38,29,34 | +0.034 ± 0.011 | +0.089 ± 0.023 | +0.123 ± 0.026 | +0.010 ± 0.028 |
+| 40,29,20,34,25,38 | +0.038 ± 0.011 | +0.070 ± 0.022 | +0.108 ± 0.025 | +0.015 ± 0.029 |
+| 16,20,25,29,34,40 | +0.028 ± 0.008 | +0.054 ± 0.017 | +0.082 ± 0.019 | +0.037 ± 0.018 |
+| 25,32,28,33,38,39 | +0.062 ± 0.013 | +0.066 ± 0.024 | +0.127 ± 0.027 | +0.028 ± 0.022 |
+| 20,100,25,60,29,40 | +0.034 ± 0.010 | +0.058 ± 0.016 | +0.092 ± 0.019 | +0.039 ± 0.014 |
+
+One subgroup warrants another look. With stacks of 16,20,25,29,34,40 BB, a tight opener covered the hero in only 340 changed decisions on seed 86. Those decisions contributed -0.008 ± 0.006 bb/100 across all hands. Two further runs of one million decks each gave -0.006 ± 0.005 on seed 87 and 0.000 ± 0.007 on seed 88. The combined change stayed positive on both seeds. These exploratory comparisons do not establish which individual hands should change or how the strategy performs against people.
+
+#### Reproduce the uneven-stack runs
+
+Run in Bash from `poker-helper/src-tauri`. The current-strategy replay requires at least 16 BB in every seat. The fixed-size experiments accept 16 to 40 BB per seat. The main simulator also supports heads-up games and stacks down to 1 BB.
+
+```bash
+cargo build --release -p poker_sim --example three_bet_sizes
+sim=target/release/examples/three_bet_sizes
+for stacks in 20,40,25,38,29,34 40,29,20,34,25,38 16,20,25,29,34,40 25,32,28,33,38,39 20,100,25,60,29,40; do
+  for bot in regular nit; do
+    "$sim" "$stacks" 85 200000 "$bot" --table-depth
+    "$sim" "$stacks" 86 1000000 "$bot" --table-depth
+  done
+done
+for seed in 87 88; do
+  "$sim" 16,20,25,29,34,40 "$seed" 1000000 nit --table-depth
+done
+```
+
+### Should the opener's stack determine the three-bet?
+
+We kept the table's effective stack as the general rule. A [follow-up](#in-position-three-bets-at-41-to-100-big-blinds) tested a narrower exception. The advisor measures effective stack as the smaller of the hero's stack and the largest stack among opponents still in the hand. The `three_bet_sizes` example accepts `--opener-stack` to test two changes separately against the original table-depth rule.
+
+- When the opener starts shorter than the hero, use the opener's stack to select the raise size. This can only change a decision if another live opponent has more chips than the opener.
+- When the opener starts deeper than the hero, both depth calculations give the hero's stack. We tested restoring the default 3x raise in position and 3.75x raise out of position in those hands. Equal stacks enter neither experiment.
+
+Both comparisons keep the hero's hand selection and one-third all-in rule. As in the [uneven-stack replay](#three-bets-with-uneven-stacks), regular opponents use the reference sizes and tight bots keep their usual strategy. Each estimate reports the paired change in bb/100 across all hands with an individual 95% margin. Positive values favor the proposed change. The simulator groups all six rotations by deck. It counts a changed decision even when the payout stays the same.
+
+#### Fresh deals at the original five tables
+
+We first replayed seed 86. For all ten combinations of layout and bot, restoring the defaults when covered reproduced the change count and reversed the payout difference from the earlier covering-opener comparison. The table uses fresh deals from seed 89, one million decks per layout and bot.
+
+| Starting BB in seat order | Shorter opener, regular | Shorter opener, tight | Restore defaults, regular | Restore defaults, tight |
+|---|---:|---:|---:|---:|
+| 20,40,25,38,29,34 | -0.004 ± 0.008 | -0.010 ± 0.006 | -0.061 ± 0.016 | +0.024 ± 0.020 |
+| 40,29,20,34,25,38 | -0.004 ± 0.008 | -0.027 ± 0.008 | -0.049 ± 0.013 | +0.007 ± 0.019 |
+| 16,20,25,29,34,40 | -0.014 ± 0.009 | -0.022 ± 0.010 | -0.001 ± 0.006 | +0.001 ± 0.006 |
+| 25,32,28,33,38,39 | -0.005 ± 0.010 | -0.019 ± 0.010 | -0.034 ± 0.012 | +0.001 ± 0.005 |
+| 20,100,25,60,29,40 | -0.010 ± 0.007 | +0.001 ± 0.006 | -0.038 ± 0.012 | -0.001 ± 0.011 |
+
+Using a shorter opener's stack showed no clear gain in any of these layouts. Restoring defaults when covered lost against regular bots in four layouts. It gained against tight bots in the first layout on seed 89, but the earlier estimate of +0.006 ± 0.020 on seed 86 included zero.
+
+At 16,20,25,29,34,40 BB, all 340 changes against covering tight openers on seed 86 came out of position. Restoring the default gained +0.008 ± 0.006. On seed 89, 315 changes gave +0.001 ± 0.006. We also alternated 60 BB stacks with 34, 35, 38 or 40 BB and fixed the opening size at 3 BB. At 34 BB this gave 4,239 out-of-position changes against covering tight openers on 500,000 decks. The difference was +0.003 ± 0.045. None of the four depths showed a clear gain against covering tight openers out of position.
+
+#### Deeper stacks behind a shorter opener
+
+In position, the opener's stack sometimes favored a smaller 3-bet when the hero and another live player both had more than 40 BB. With 29,60,34,60,38,60 BB, a fixed 3 BB open and seed 91, the in-position gain was +0.040 ± 0.017 against regular bots and +0.026 ± 0.016 against tight bots. Out of position the same change cost 0.024 ± 0.010 against tight bots.
+
+We checked the in-position result with the regular bots' usual opens and different seat orders. Each cell compares the shorter opener's stack with the original table-depth rule. The last two layouts gave weaker evidence than the fixed-size run.
+
+| Starting BB in seat order | Seed 92, 500,000 decks | Seed 93, one million decks |
+|---|---:|---:|
+| 34,38,29,60,60,60 | +0.017 ± 0.010 | +0.009 ± 0.006 |
+| 29,42,38,41,34,43 | +0.020 ± 0.012 | +0.020 ± 0.008 |
+| 40,50,45,34,29,90 | +0.008 ± 0.017 | +0.011 ± 0.011 |
+| 100,40,39,100,100,32 | 0.000 ± 0.012 | +0.006 ± 0.007 |
+
+These exploratory comparisons reuse deals within each seed. The intervals do not account for testing multiple layouts. We have no evidence here about human opponents.
+
+#### Reproduce the opener comparisons
+
+Run in Bash from `poker-helper/src-tauri`. Each command reports both changes separately. The optional opening amount fixes the bots' opening size while preserving their hand selection.
+
+```bash
+cargo build --release -p poker_sim --example three_bet_sizes
+sim=target/release/examples/three_bet_sizes
+for bot in regular nit; do
+  for stacks in 20,40,25,38,29,34 40,29,20,34,25,38 16,20,25,29,34,40 25,32,28,33,38,39 20,100,25,60,29,40; do
+    for seed in 86 89; do
+      "$sim" "$stacks" "$seed" 1000000 "$bot" --opener-stack
+    done
+  done
+  for depth in 34 35 38 40; do
+    "$sim" "$depth,60,$depth,60,$depth,60" 90 500000 "$bot" --opener-stack --open-bb=3
+  done
+  for depth in 60 100; do
+    for open in 2.5 3; do
+      "$sim" "29,$depth,34,$depth,38,$depth" 91 500000 "$bot" --opener-stack --open-bb="$open"
+    done
+  done
+  for stacks in 34,38,29,60,60,60 40,50,45,34,29,90 100,40,39,100,100,32 29,42,38,41,34,43 25,60,27,60,28,60; do
+    "$sim" "$stacks" 92 500000 "$bot" --opener-stack
+  done
+done
+for stacks in 34,38,29,60,60,60 40,50,45,34,29,90 100,40,39,100,100,32 29,42,38,41,34,43; do
+  "$sim" "$stacks" 93 1000000 regular --opener-stack
+done
+```
+
+### In-position three-bets at 41 to 100 big blinds
+
+The advisor uses a 2.5x in-position 3-bet when the hero starts with 41 to 100 BB, another opponent still in the hand has at least 41 BB, and the opener meets the conditions below. Six players must have been dealt in, with no limpers or callers. Stacks include chips already committed preflop.
+
+| Exact open | Opener's starting stack | Raise to before rounding |
+|---|---|---|
+| 2.5 BB | 25 to 40 BB | 6.25 BB |
+| 3 BB | 29 to 40 BB | 7.5 BB |
+
+For example, the button has 60 BB, a blind has 80 BB and a player with 34 BB opens to 3 BB. The old rule used the 60 BB effective stack and raised to 9 BB. The advisor now uses the opener's 34 BB and raises to 7.5 BB. The [existing sizing rules](#in-position-three-bets-from-21-to-29-big-blinds) still apply when the table's effective stack is 40 BB or less. The change leaves out-of-position raises, squeezes, hand selection and all-in thresholds intact.
+
+#### Shuffled stacks
+
+The [earlier tests](#should-the-openers-stack-determine-the-three-bet) suggested a gain at some seat orders. We drew three independent whole depths from each of two inclusive ranges, then shuffled the six stacks for each deck. All six rotations kept the same cards, seat stacks and button. Changing the stack ranges preserves the cards and button for a given seed and deck index.
+
+The `--deep-in-position` replay compares using the opener's depth with using the table's effective depth. It replays only decisions where the sizes differ. Each deck contributes the sum of the payout changes across the six rotations, including zeros for unchanged hands. Positive values favor the smaller raise. Results are in big blinds per 100 hands with individual 95% margins.
+
+We screened each setting on 300,000 decks with seed 94. The table shows one million fresh decks per setting and bot on seed 95. The deep range applies to all three deep players. The short range includes the opener. Fixing the opening amount preserves each bot's hand selection.
+
+| Short stacks | Open | Deep stacks | Regular | Tight |
+|---|---:|---|---:|---:|
+| 25 to 28 BB | 2.5 BB | 41 to 60 BB | +0.009 ± 0.007 | +0.010 ± 0.007 |
+| 25 to 28 BB | 2.5 BB | 61 to 80 BB | +0.012 ± 0.006 | +0.005 ± 0.007 |
+| 25 to 28 BB | 2.5 BB | 81 to 100 BB | +0.020 ± 0.007 | +0.004 ± 0.006 |
+| 29 to 40 BB | 2.5 BB | 41 to 60 BB | +0.011 ± 0.010 | +0.025 ± 0.011 |
+| 29 to 40 BB | 2.5 BB | 61 to 80 BB | +0.013 ± 0.008 | +0.009 ± 0.007 |
+| 29 to 40 BB | 2.5 BB | 81 to 100 BB | +0.018 ± 0.010 | +0.011 ± 0.007 |
+| 29 to 40 BB | 3 BB | 41 to 60 BB | +0.017 ± 0.009 | +0.011 ± 0.010 |
+| 29 to 40 BB | 3 BB | 61 to 80 BB | +0.015 ± 0.009 | +0.013 ± 0.007 |
+| 29 to 40 BB | 3 BB | 81 to 100 BB | +0.010 ± 0.010 | +0.015 ± 0.010 |
+
+#### Checks on fresh deals
+
+We also let each bot choose its usual opening size on seed 96. Each run used one million decks with deep stacks from 41 to 100 BB. Against regular bots, the change gained +0.014 ± 0.006 at 25 to 28 BB, +0.015 ± 0.010 at 29 to 34 BB and +0.027 ± 0.008 at 35 to 40 BB. Tight bots open to 3 BB, so the first group had no changed decisions against them. The other two groups gained +0.013 ± 0.008 and +0.016 ± 0.010 respectively.
+
+The final check drew across the full eligible ranges on seed 97. Each cell used two million decks. For example, 19,520 decisions changed against regulars facing a 2.5 BB open across 12 million hands.
+
+| Open | Short stacks | Deep stacks | Regular | Tight |
+|---|---|---|---:|---:|
+| 2.5 BB | 25 to 40 BB | 41 to 100 BB | +0.012 ± 0.006 | +0.012 ± 0.006 |
+| 3 BB | 29 to 40 BB | 41 to 100 BB | +0.016 ± 0.006 | +0.011 ± 0.007 |
+
+The gains are small. Some individual intervals in the first table include zero. Runs with the same seed share cards and the intervals do not account for testing multiple settings. These estimates apply to the simulated bots and stack distribution. We did not test human opponents or every individual depth separately. The advisor applies the inclusive limits to fractional stacks as well.
+
+#### Reproduce the deep-stack runs
+
+Run in Bash from `poker-helper/src-tauri`. The first range gives the deeper stacks and the second gives the shorter stacks. Omit the opening flag to keep the bots' usual sizes.
+
+```bash
+cargo build --release -p poker_sim --example three_bet_sizes
+sim=target/release/examples/three_bet_sizes
+for bot in regular nit; do
+  for seed in 94 95; do
+    decks=1000000
+    if (( seed == 94 )); then decks=300000; fi
+    for deep in 41-60 61-80 81-100; do
+      "$sim" "$deep,25-28" "$seed" "$decks" "$bot" --deep-in-position --open-bb=2.5
+      for open in 2.5 3; do
+        "$sim" "$deep,29-40" "$seed" "$decks" "$bot" --deep-in-position --open-bb="$open"
+      done
+    done
+  done
+  for short in 25-28 29-34 35-40; do
+    "$sim" "41-100,$short" 96 1000000 "$bot" --deep-in-position
+  done
+  "$sim" 41-100,25-40 97 2000000 "$bot" --deep-in-position --open-bb=2.5
+  "$sim" 41-100,29-40 97 2000000 "$bot" --deep-in-position --open-bb=3
+done
+```
+
+### Out-of-position three-bets at 41 to 100 big blinds
+
+The small blind now raises to 3 times the open in the spots below. The small blind must start with 41 to 100 BB and the big blind with at least 41 BB. Six players must have been dealt in, with no limpers or callers. Starting stacks include posted blinds and the opening raise.
+
+| Exact open | Opener's starting stack | Small blind raises to |
+|---|---|---|
+| 2 BB | 25 to 32 BB | 6 BB |
+| 2.5 BB | 29 to 38 BB | 7.5 BB |
+| 3 BB | 34 to 40 BB | 9 BB |
+
+The big blind still has a decision when the small blind acts. With 60 BB in both blinds and a 34 BB opener, the table gives the small blind an effective stack of 60 BB. Using the opener's 34 BB instead brings the 2.5 BB and 3 BB opens into the [existing 3x ranges](#out-of-position-three-bets-from-25-to-40-big-blinds). Outside the new conditions the advisor keeps the previous sizing rules, including the one-third all-in threshold.
+
+When the action reaches the big blind against a lone shorter opener, the effective stack already equals the opener's stack. The big blind acts in position against a small-blind open, so this comparison excludes those hands.
+
+#### Paired results by blind
+
+The `--deep-out-of-position` replay uses the [same shuffled stacks](#shuffled-stacks) as the in-position comparison. It counts out-of-position 3-bets by deep players against short openers separately for each blind. It tests the opener's stack only when the table's effective stack reaches 41 BB. This preserves existing raises at lower effective stacks, which the [earlier experiment](#should-the-openers-stack-determine-the-three-bet) could reverse.
+
+We first screened three deep ranges on 300,000 decks each with seed 98. Seed 99 used two million fresh decks per opening size and bot across the full deep range. Seed 100 repeated the three ranges on one million fresh decks per setting. The figures give the small blind's contribution to the change in BB per 100 hands across all six rotations. Each deck contributes one paired difference, including zero for unchanged hands.
+
+| Open | Short stacks | Deep stacks | Regular | Tight |
+|---|---|---|---:|---:|
+| 2 BB | 25 to 32 BB | 41 to 100 BB | +0.015 ± 0.005 | +0.014 ± 0.004 |
+| 2.5 BB | 29 to 38 BB | 41 to 100 BB | +0.017 ± 0.007 | +0.013 ± 0.005 |
+| 3 BB | 34 to 40 BB | 41 to 100 BB | +0.022 ± 0.008 | +0.013 ± 0.007 |
+| 2 BB | 25 to 32 BB | 41 to 60 BB | +0.023 ± 0.009 | +0.013 ± 0.007 |
+| 2.5 BB | 29 to 38 BB | 41 to 60 BB | +0.021 ± 0.011 | +0.018 ± 0.009 |
+| 3 BB | 34 to 40 BB | 41 to 60 BB | +0.015 ± 0.011 | +0.007 ± 0.010 |
+| 2 BB | 25 to 32 BB | 61 to 80 BB | +0.023 ± 0.006 | +0.016 ± 0.006 |
+| 2.5 BB | 29 to 38 BB | 61 to 80 BB | +0.030 ± 0.006 | +0.014 ± 0.006 |
+| 3 BB | 34 to 40 BB | 61 to 80 BB | +0.014 ± 0.013 | +0.014 ± 0.008 |
+| 2 BB | 25 to 32 BB | 81 to 100 BB | +0.017 ± 0.007 | +0.012 ± 0.007 |
+| 2.5 BB | 29 to 38 BB | 81 to 100 BB | +0.030 ± 0.007 | +0.018 ± 0.006 |
+| 3 BB | 34 to 40 BB | 81 to 100 BB | +0.029 ± 0.007 | +0.015 ± 0.006 |
+
+For the last check, each bot chose its usual opens on two million decks with seed 101. We drew short stacks from 25 to 40 BB and deep stacks from 41 to 100 BB. Counts include size changes that left the payout unchanged.
+
+| Opponent | Small blind changes | Big blind changes | BB per 100 hands |
+|---|---:|---:|---:|
+| Regular | 9,270 of 27,446 | 0 of 18,162 | +0.016 ± 0.005 |
+| Tight | 2,508 of 11,368 | 0 of 7,985 | +0.012 ± 0.004 |
+
+Margins are individual 95% estimates. Settings with the same seed share cards. The interval for tight bots opening to 3 BB at the lowest deep range includes zero. The gains apply to these bots and stack distributions. We sampled whole blinds and apply the same inclusive limits to fractional stacks.
+
+#### Reproduce the blind comparison
+
+Run in Bash from `poker-helper/src-tauri`.
+
+```bash
+cargo build --release -p poker_sim --example three_bet_sizes
+sim=target/release/examples/three_bet_sizes
+for bot in regular nit; do
+  for seed in 98 99 100; do
+    ranges="41-60 61-80 81-100"
+    case "$seed" in
+      98) decks=300000 ;;
+      99) decks=2000000; ranges=41-100 ;;
+      100) decks=1000000 ;;
+    esac
+    for deep in $ranges; do
+      "$sim" "$deep,25-32" "$seed" "$decks" "$bot" --deep-out-of-position --open-bb=2
+      "$sim" "$deep,29-38" "$seed" "$decks" "$bot" --deep-out-of-position --open-bb=2.5
+      "$sim" "$deep,34-40" "$seed" "$decks" "$bot" --deep-out-of-position --open-bb=3
+    done
+  done
+  "$sim" 41-100,25-40 101 2000000 "$bot" --deep-out-of-position
+done
+```
+
+### Four-bets from 16 to 40 big blinds
+
+When the preflop chart calls for a 4-bet, the opener uses the minimum legal raise in the two spots below. Six players must have been dealt in. The opener raised to exactly 2.5 BB, nobody called at any point, and only the opener and the 3-bettor remain. Both starting stacks, including chips already committed, must fall within the same row.
+
+| 3-bet to | Both starting stacks | Minimum 4-bet at 5/10 blinds |
+|---|---|---|
+| 6.25 BB rounded to whole chips | 31 to 40 BB | 63 chips become 101 chips |
+| 7.5 BB | 38 to 40 BB | 75 chips become 125 chips |
+
+The legal minimum adds the last full raise increment to the current bet. At 5/10 blinds, raising from 25 to 63 adds 38 chips, so the opener can raise to 101. If the legal minimum would commit more than one third of the opener's stack, the advisor still shoves. For example, at 1/2 blinds an open to 5 and a 3-bet to 13 give a minimum of 21. A 62-chip opener shoves and a 63-chip opener raises to 21.
+
+All other 4-bets keep the 2.3x target and the same all-in cutoff. This includes cold 4-bets, where someone other than the opener raises over the 3-bet. Hand selection and the response to a 5-bet stay the same.
+
+#### Comparing smaller raises with a shove
+
+The `four_bet_sizes` example replays hands where the 2.3x rule would shove and a raise is legal. It keeps both bots' usual hand selection and follows each hand through payout. Only the hero's 4-bet changes. Each deck contributes one paired difference across six hero seats, with zero for unchanged hands. All results below are in BB per 100 hands across all seats. Positive values favor the smaller raise. Margins are individual 95% confidence estimates.
+
+We screened each whole depth from 16 through 40 BB on 100,000 decks per bot with seed 102. The alternatives were the legal minimum and 2x, 2.2x or 2.3x the 3-bet. The capped results keep the one-third rule. Uncapped results allow a larger commitment if the player still has chips behind. All-in calls never count as raises.
+
+On one million fresh decks per setting with seed 103, an opener using the uncapped minimum at 20 BB lost 0.030 ± 0.015 against regular bots and 0.137 ± 0.030 against tight bots. At 25 BB the changes were -0.003 ± 0.031 and -0.078 ± 0.037. At 38 BB the capped minimum gained +0.086 ± 0.050 against regulars and +0.026 ± 0.052 against tight bots. The capped 2x raise gained +0.008 ± 0.030 against regulars. Cold 4-bets at the capped minimum gained +0.009 ± 0.011 against regulars at 38 BB. We kept the original cold 4-bet size.
+
+#### Isolating the 3-bet size
+
+The `--minimum` comparison separates the opening and 3-bet amounts and excludes calls before the 4-bet. The bots choose different sizes, so we also fixed their non-all-in 3-bets over an uncalled 2.5 BB open. The table shows three million decks per setting with seed 107.
+
+| Stacks | 3-bet | Regular | Tight |
+|---|---|---:|---:|
+| 31 BB | 6.3 BB | +0.061 ± 0.023 | +0.022 ± 0.023 |
+| 32 BB | 6.3 BB | +0.072 ± 0.024 | +0.033 ± 0.024 |
+| 33 BB | 6.3 BB | +0.084 ± 0.025 | +0.044 ± 0.025 |
+| 40 BB | 6.3 BB | +0.166 ± 0.030 | +0.118 ± 0.030 |
+| 38 BB | 7.5 BB | +0.073 ± 0.028 | +0.026 ± 0.029 |
+| 40 BB | 7.5 BB | +0.096 ± 0.030 | +0.047 ± 0.030 |
+
+At 5/10 blinds, 31 and 38 BB are the first whole depths where the corresponding legal minimum fits within one third of the stack. The controlled runs supported using those cutoffs. The tests sampled whole depths and the advisor also accepts fractional stacks within the inclusive limits.
+
+#### Checking the advisor on fresh deals
+
+With each bot choosing its own sizes, `--current` compares the advisor with the original 2.3x shove rule. On seed 109, two million decks with stacks of 31, 33, 35, 37, 39 and 40 BB in seat order gave +0.021 ± 0.019 against regulars and +0.002 ± 0.009 against tight bots. With stacks of 38, 39, 40, 38, 39 and 40 BB the differences were +0.073 ± 0.028 and +0.007 ± 0.035.
+
+The final check used four million decks per setting with seed 110. At 38 BB the advisor changed 49,376 decisions against regular bots across 24 million hands. Regular bots typically 3-bet to 7.5 BB from the blinds at 38 BB and revert to 9.4 BB at 39 BB. That leaves fewer qualifying hands at 39 BB. Tight bots normally 3-bet a 2.5 BB open to 7.5 BB, so the new rule changes no hands against them below 38 BB.
+
+| Stacks | Regular | Tight |
+|---|---:|---:|
+| 31 BB | -0.001 ± 0.012 | No changes |
+| 32 BB | +0.002 ± 0.013 | No changes |
+| 33 BB | +0.005 ± 0.013 | No changes |
+| 35 BB | +0.012 ± 0.014 | No changes |
+| 37 BB | +0.019 ± 0.015 | No changes |
+| 38 BB | +0.064 ± 0.025 | +0.000 ± 0.025 |
+| 39 BB | +0.027 ± 0.015 | +0.010 ± 0.025 |
+| 40 BB | +0.029 ± 0.016 | +0.020 ± 0.026 |
+
+The clearest gains came against regular bots at the higher depths. The lower depths and tight-bot results are less certain with natural sizing. Runs with the same seed share cards. The intervals do not account for testing multiple settings. These estimates apply to the simulated bots and stakes.
+
+#### Reproduce the 4-bet checks
+
+Run in Bash from `poker-helper/src-tauri`. The opening and 3-bet examples retain the older 2.3x 4-bet for their reference hands.
+
+```bash
+cargo build --release -p poker_sim --example four_bet_sizes
+sim=target/release/examples/four_bet_sizes
+for bot in regular nit; do
+  for depth in {16..40}; do "$sim" "$depth" 102 100000 "$bot"; done
+  for depth in 20 25 38; do "$sim" "$depth" 103 1000000 "$bot"; done
+  for depth in 31 33 35 38 40; do "$sim" "$depth" 105 3000000 "$bot" --minimum; done
+  for depth in 31 32 33 40; do "$sim" "$depth" 107 3000000 "$bot" --minimum-vs-2.5x; done
+  for depth in 38 40; do "$sim" "$depth" 107 3000000 "$bot" --minimum-vs-3x; done
+  for stacks in 31,33,35,37,39,40 38,39,40,38,39,40; do
+    "$sim" "$stacks" 109 2000000 "$bot" --current
+  done
+  for depth in 31 32 33 35 37 38 39 40; do "$sim" "$depth" 110 4000000 "$bot" --current; done
+done
+```
+
+### Four-bet bluffs from 16 to 40 big blinds
+
+After opening from under the gun or the hijack at a six-handed table, the advisor now folds suited-ace 4-bet bluffs (`A4s` and `A5s`) against a standard 3-bet when both players started the hand with 16 to 40 BB. Nobody may have called before the 4-bet, only the opener and the 3-bettor may remain, and a 4-bet must still be legal. The opener's raise must be 2 BB or 2.5 BB, and the 3-bet must be a standard multiple of that open (3x or 3.75x over 2 BB; 2.5x, 3x or 3.75x over 2.5 BB, rounded to whole chips).
+
+When opening `A4s` or `A5s` from early position at 16 to 40 BB, the opening plan sets `if_reraised` to fold if every remaining active opponent is also within 16 to 40 BB. If active opponents span both sides of the stack range, the plan leaves `if_reraised` unset until the 3-bettor is known.
+
+Late-position openers (cutoff, button and small blind) keep the chart's 4-bet bluffs (`A5s`, `A4s` and `A3s`). Hands facing an all-in 3-bet, hands with callers, shorter tables and value 4-bets stay unchanged.
+
+#### Comparing folds and calls with chart 4-bet bluffs
+
+The `four_bet_bluffs` example replays six-max hands where the opener holds `A5s`, `A4s` or `A3s`, no player called preflop, a 4-bet is legal, and the preflop chart calls for a 4-bet. The baseline uses the chart 4-bet (including the minimum 4-bet rule above). Each qualifying hand is replayed with a fold and with a call, keeping both bots' usual decisions elsewhere. All values below are in BB per 100 hands across all six seats on two million decks per setting with seed 115. Positive values favor folding over 4-betting. Margins are individual 95% confidence estimates.
+
+| Stacks | Early fold (Regular) | Early call vs fold (Regular) | Late fold (Regular) | Early fold (Tight) |
+|---|---:|---:|---:|---:|
+| 16 BB | No bluffs | No bluffs | No bluffs | +0.043 ± 0.010 |
+| 18 BB | +0.015 ± 0.007 | -0.002 ± 0.004 | -0.007 ± 0.005 | +0.060 ± 0.012 |
+| 20 BB | +0.019 ± 0.008 | -0.003 ± 0.004 | -0.005 ± 0.006 | +0.070 ± 0.013 |
+| 23 BB | +0.066 ± 0.014 | -0.026 ± 0.008 | -0.079 ± 0.015 | +0.085 ± 0.015 |
+| 25 BB | +0.079 ± 0.016 | -0.017 ± 0.008 | -0.049 ± 0.016 | +0.095 ± 0.016 |
+| 29 BB | +0.090 ± 0.018 | -0.020 ± 0.009 | -0.082 ± 0.019 | +0.109 ± 0.019 |
+| 31 BB | +0.086 ± 0.015 | -0.019 ± 0.009 | -0.079 ± 0.019 | +0.119 ± 0.020 |
+| 35 BB | +0.099 ± 0.017 | -0.019 ± 0.010 | -0.064 ± 0.021 | +0.139 ± 0.023 |
+| 38 BB | +0.075 ± 0.008 | -0.018 ± 0.010 | -0.099 ± 0.014 | +0.134 ± 0.007 |
+| 40 BB | +0.112 ± 0.020 | -0.028 ± 0.011 | -0.070 ± 0.024 | +0.134 ± 0.007 |
+| 16,20,25,29,34,40 BB | +0.037 ± 0.011 | -0.008 ± 0.006 | -0.051 ± 0.013 | +0.073 ± 0.014 |
+| 38,39,40,38,39,40 BB | +0.091 ± 0.015 | -0.022 ± 0.011 | -0.091 ± 0.019 | +0.134 ± 0.007 |
+
+At 16 BB, regular bots shove their 3-bets over an open, leaving no legal 4-bet. Against tight bots, early folds gained at every depth from 16 to 40 BB, while calling and folding stayed within margin of each other (-0.004 to +0.005 BB per 100 hands). Against regular bots, early folds beat both 4-betting and calling across 23 to 40 BB, and held on both uneven-stack layouts. Late-position folds lost against regular bots at every depth where bluffs occurred, so late-position 4-bet bluffs remain unchanged. Runs with the same seed share cards, and the margins do not adjust for testing multiple settings.
+
+#### Reproduce the 4-bet bluff checks
+
+Run in Bash from `poker-helper/src-tauri`. The opening, 3-bet and 4-bet sizing examples keep the preflop chart's 4-bet bluffs in their reference hands so their earlier baselines remain reproducible.
+
+```bash
+cargo build --release -p poker_sim --example four_bet_bluffs
+sim=target/release/examples/four_bet_bluffs
+for bot in regular nit; do
+  for depth in 16 18 20 23 25 29 31 35 38 40 16,20,25,29,34,40 38,39,40,38,39,40; do
+    "$sim" "$depth" 115 2000000 "$bot"
+  done
+done
+```
+
+### Facing 3-bets with calling hands from 16 to 40 big blinds
+
+After opening from under the gun or the hijack at a six-handed table, the advisor now folds `KJs`, `QJs`, `JTs` and `T9s` against a standard out-of-position 3-bet from the small blind or big blind when both players started the hand with 16 to 40 BB. Nobody may have called preflop, only the opener and the 3-bettor may remain, and a 4-bet must still be legal. The opener's raise must be 2 BB or 2.5 BB, and the 3-bet must be a standard multiple of that open (3x or 3.75x over 2 BB; 2.5x, 3x or 3.75x over 2.5 BB, rounded to whole chips).
+
+All other calling hands stay unchanged, including pocket pairs (`JJ` through `55`), `KQs`, `AQs`, `AJs`, `ATs`, `AQo`, and every late-position call.
+
+#### Screening calling hands against folds and 4-bets
+
+The `vs_three_bet_calls` example replays six-max hands where the preflop chart calls a 3-bet with no prior callers and a legal 4-bet remaining. Each qualifying hand is compared against folding and against 4-betting.
+
+On one million decks per setting with seed 120 at 25, 29 and 38 BB:
+- Turning calling hands into 4-bets lost heavily against tight bots (-2.000 to -2.785 BB per 100 hands overall; every hand group lost).
+- Folding pocket pairs (`JJ` through `55`) gained against tight bots but lost against regular bots (-0.105 to -0.176 for `99-77` and -0.043 to -0.056 for `66-55` against regulars).
+- Folding late-position calls lost against regular bots (-0.281 to -0.368 in position and -0.045 to -0.152 out of position).
+- Only early-position openers facing an out-of-position 3-bet (`Early IP`) showed cross-opponent fold gains, concentrated in suited non-ace broadways and `T9s`.
+
+#### Checking early-position suited folds on fresh deals
+
+Using `--early-ip` on four million fresh decks per setting with seed 122, folding `KJs`, `QJs`, `JTs` and `T9s` from under the gun or the hijack against an out-of-position 3-bet gained against regular bots at every tested depth and stayed non-negative against tight bots. Adding `AJs`, `ATs`, `KQs` or `AQo` slightly hurt against tight bots at 35 and 40 BB (-0.003 to -0.004), so those hands remain calls. All values below are in BB per 100 hands across all six seats, with individual 95% confidence margins.
+
+| Stacks | Regular (Fold vs call) | Tight (Fold vs call) |
+|---|---:|---:|
+| 16 BB | No legal 4-bet | +0.009 ± 0.006 |
+| 20 BB | No legal 4-bet | +0.006 ± 0.004 |
+| 23 BB | +0.031 ± 0.007 | +0.004 ± 0.005 |
+| 25 BB | +0.014 ± 0.007 | +0.003 ± 0.005 |
+| 29 BB | +0.021 ± 0.008 | +0.006 ± 0.007 |
+| 35 BB | +0.015 ± 0.009 | +0.001 ± 0.007 |
+| 40 BB | +0.036 ± 0.011 | -0.000 ± 0.008 |
+| 16,20,25,29,34,40 BB | +0.015 ± 0.005 | +0.004 ± 0.006 |
+
+At 16 and 20 BB, regular bots shove their out-of-position 3-bets over early opens, leaving no legal 4-bet. Gains against regular bots are largest at 23 and 40 BB, where regular bots use a 3.75x out-of-position 3-bet. Runs with the same seed share cards, and the margins do not adjust for testing multiple settings.
+
+#### Reproduce the 3-bet call checks
+
+Run in Bash from `poker-helper/src-tauri`.
+
+```bash
+cargo build --release -p poker_sim --example vs_three_bet_calls
+sim=target/release/examples/vs_three_bet_calls
+for bot in regular nit; do
+  for depth in 25 29 38; do "$sim" "$depth" 120 1000000 "$bot"; done
+  for depth in 16 20 23 25 29 35 40 16,20,25,29,34,40; do
+    "$sim" "$depth" 122 4000000 "$bot" --early-ip
+  done
+done
+```
+
+### Three-bet bluffs from the blinds against early opens
+
+At a six-handed table with 16 to 40 BB effective stacks, when the small blind or big blind faces an uncalled 2 to 3 BB open from under the gun or the hijack with `A5s` or `A4s`, the advisor now calls instead of shoving if the planned 3-bet would commit the stack (more than one third of the hero's starting stack, or all-in after clamping).
+
+Non-all-in 3-bets, value hands, 3-bets against late-position opens (`CO`, `BTN`, `SB`), squeezes, and shorter tables stay unchanged.
+
+#### Comparing calls and folds with 3-bet bluff shoves
+
+The `vs_open_bluffs` example replays six-max hands where the preflop chart 3-bets a suited wheel ace (`A5s-A2s`) against an uncalled open, comparing the 3-bet baseline against folding and against calling.
+
+On 500,000 decks per setting with seed 130 at 16, 20, 25, 29 and 38 BB, 3-betting suited wheel aces in position and against late-position opens still beat both calling and folding against regular bots. Only out-of-position blind 3-bets against early-position opens (`UTG` and `HJ`) lost when the 3-bet committed the stack and became a shove.
+
+Using `--early-blinds` on two million fresh decks per setting with seed 131, calling instead of shoving from the blinds against an early-position open beat shoving at every depth where shoves occurred against both bots, and beat folding at every tested depth. Non-all-in 3-bets from the big blind showed no consistent gain against regular bots (-0.003 to +0.009) and remain 3-bets. All values below are in BB per 100 hands across all six seats, with individual 95% confidence margins.
+
+| Stacks | Regular (Call vs shove) | Regular (Call vs fold) | Tight (Call vs shove) | Tight (Call vs fold) |
+|---|---:|---:|---:|---:|
+| 16 BB | +0.015 ± 0.012 | +0.029 ± 0.009 | +0.046 ± 0.010 | +0.007 ± 0.005 |
+| 18 BB | +0.036 ± 0.013 | +0.030 ± 0.008 | +0.059 ± 0.012 | +0.008 ± 0.006 |
+| 20 BB | +0.047 ± 0.015 | +0.031 ± 0.008 | +0.075 ± 0.013 | +0.012 ± 0.007 |
+| 22 BB | +0.044 ± 0.016 | +0.027 ± 0.009 | +0.089 ± 0.014 | +0.014 ± 0.008 |
+| 24 BB | No shoves | No shoves | +0.102 ± 0.015 | +0.015 ± 0.008 |
+| 25 BB | No shoves | No shoves | +0.108 ± 0.016 | +0.015 ± 0.008 |
+| 28 BB | +0.078 ± 0.021 | +0.030 ± 0.011 | +0.129 ± 0.018 | +0.018 ± 0.009 |
+| 29 BB | No shoves | No shoves | +0.136 ± 0.018 | +0.019 ± 0.009 |
+| 33 BB | No shoves | No shoves | +0.152 ± 0.021 | +0.011 ± 0.008 |
+| 16,20,25,29,34,40 BB | +0.024 ± 0.011 | +0.015 ± 0.006 | +0.057 ± 0.011 | +0.010 ± 0.006 |
+
+At 24, 25, 29 and 33 BB, regular bots either open to 2 BB or face a 3x out-of-position 3-bet that fits under one third of the stack, so no blind shove occurs. At 28 BB, regular bots open to 2.5 BB and the 3.75x out-of-position 3-bet commits more than one third of the stack. Tight bots open to 3 BB, so blind 3-bets shove through 33 BB. Runs with the same seed share cards, and the margins do not adjust for testing multiple settings.
+
+#### Reproduce the 3-bet bluff checks
+
+Run in Bash from `poker-helper/src-tauri`.
+
+```bash
+cargo build --release -p poker_sim --example vs_open_bluffs
+sim=target/release/examples/vs_open_bluffs
+for bot in regular nit; do
+  for depth in 16 20 25 29 38; do "$sim" "$depth" 130 500000 "$bot"; done
+  for depth in 16 18 20 22 24 25 28 29 33 34 38 40 16,20,25,29,34,40; do
+    "$sim" "$depth" 131 2000000 "$bot" --early-blinds
+  done
+done
+```
+
+### Speculative flat-calls facing an open from 16 to 40 big blinds
+
+We kept the advisor's flat-calling ranges unchanged for small pairs (`22-66`), suited connectors (`T9s-54s`) and suited gappers (`J9s-43s`) at 16 to 40 BB.
+
+The `vs_open_calls` example replays six-max hands where the preflop chart calls an uncalled open with one of those speculative hands, comparing the call baseline against folding and against 3-betting.
+
+On 300,000 decks per setting with seed 140 at 16, 20, 25, 29 and 38 BB:
+- Folding in the big blind lost heavily against both bots (-0.510 to -0.880 BB per 100 hands against regular bots, -0.208 to -0.512 against tight bots) across every hand bucket.
+- Folding in the small blind lost against both bots (-0.072 to -0.129 against regulars, -0.018 to -0.031 against tight bots).
+- Folding in-position small pairs (`22-66`) and suited gappers lost against both bots (-0.046 to -0.203 for pairs against regulars).
+- Turning speculative calls into 3-bets lost heavily against tight bots at every depth (-0.245 to -1.747 BB per 100 hands).
+
+Only in-position `T9s-98s` showed positive point estimates for folding on seed 140 (all within noise). Checking `--ip-connectors` on one million fresh decks per setting with seed 141 reversed that estimate: folding in-position `T9s-98s` lost at every tested depth against both bots (-0.029 to -0.079 against regulars and -0.017 to -0.054 against tight bots), and 3-betting lost -0.052 to -0.176 against tight bots.
+
+#### Reproduce the speculative flat-call checks
+
+Run in Bash from `poker-helper/src-tauri`.
+
+```bash
+cargo build --release -p poker_sim --example vs_open_calls
+sim=target/release/examples/vs_open_calls
+for bot in regular nit; do
+  for depth in 16 20 25 29 38; do "$sim" "$depth" 140 300000 "$bot"; done
+  for depth in 16 20 25 29 38; do "$sim" "$depth" 141 1000000 "$bot" --ip-connectors; done
+done
+```
+
+### Postflop stack-commitment threshold
+
+Previously, any postflop bet or raise above 40% of the hero's remaining stack at the start of the street (`total * 5 > stack * 2`) was converted into an all-in shove in `advisor::commits_the_stack`. At 16 to 40 BB, that forced many flop raises and turn bets into all-in shoves before the EV evaluator could compare them with smaller non-all-in sizes.
+
+We raised the postflop commitment threshold from 40% to 75% (`total * 4 > stack * 3`). Preflop remains unchanged at one third of the stack (`total * 3 > stack`), and the postflop EV evaluator still includes all-in as an explicit candidate whenever the remaining stack is within 1.5x pot on the flop/turn or 2.0x pot on the river.
+
+#### Screening forced postflop shoves
+
+The `postflop_shoves` example replays six-max hands where the advisor shoves postflop when a smaller legal bet (50% pot) or raise (3x) would leave chips behind. On 50,000 decks per setting with seed 151 against the previous 40% threshold, replacing forced shoves with smaller sizes gained:
+- Against regular bots: +1.220 ± 0.293 BB per 100 hands at 20 BB (+0.873 ± 0.219 on flop raises, +0.343 ± 0.174 on turn bets) and +1.746 ± 0.502 at 29 BB (+1.471 ± 0.336 on flop raises, +0.491 ± 0.283 on turn bets).
+- Against tight bots: +0.454 ± 0.364 at 20 BB, +1.502 ± 0.542 at 29 BB (+1.338 ± 0.449 on turn bets), and +4.397 ± 0.781 at 38 BB (+3.168 ± 0.639 on turn bets, +1.082 ± 0.415 on flop bets).
+
+#### Full six-max benchmark comparison
+
+Comparing the 40% and 75% postflop thresholds on the same 20,000 six-max deals (120,000 hands per setting, seed 150) improved winrate across every tested depth and both opponent types:
+
+| Stacks | Bot | 40% threshold | 75% threshold | Change |
+|---|---|---:|---:|---:|
+| 20 BB | Regular | +7.1 ± 1.0 | +8.2 ± 1.0 | +1.1 |
+| 29 BB | Regular | +10.9 ± 1.4 | +12.7 ± 1.5 | +1.8 |
+| 38 BB | Regular | +15.7 ± 1.9 | +16.6 ± 1.9 | +0.9 |
+| 100 BB | Regular | +30.9 ± 3.5 | +31.4 ± 3.6 | +0.5 |
+| 20 BB | Tight | +16.8 ± 1.3 | +17.2 ± 1.3 | +0.4 |
+| 29 BB | Tight | +17.3 ± 1.6 | +17.6 ± 1.6 | +0.3 |
+| 38 BB | Tight | +17.7 ± 1.7 | +20.2 ± 2.0 | +2.5 |
+| 100 BB | Tight | +30.2 ± 4.3 | +30.4 ± 4.3 | +0.2 |
+
+#### Reproduce the postflop commitment checks
+
+Run in Bash from `poker-helper/src-tauri`.
+
+```bash
+cargo build --release -p poker_sim --example postflop_shoves
+for bot in regular nit; do
+  for depth in 20 29 38; do
+    target/release/examples/postflop_shoves "$depth" 151 50000 "$bot"
+  done
+  for depth in 20 29 38 100; do
+    cargo run --release -p poker_sim -- --stack-bb "$depth" --bot "$bot" --deals 20000 --seed 150
+  done
+done
+```
+
+### Postflop bet-size candidates and flop/turn all-in cap
+
+In `postflop/decision.rs`, we added one smaller bet candidate to each street that lacked one and lowered the explicit flop/turn all-in pot multiple from 1.5x pot to 1.0x pot (keeping 2.0x pot on the river):
+
+- Dry flop bet sizes: `[0.25, 0.33, 0.5, 0.75]` (added 0.25x pot).
+- Wet flop bet sizes: `[0.33, 0.5, 0.75, 1.0]` (added 0.33x pot).
+- Turn bet sizes: `[0.33, 0.5, 0.75, 1.0]` (unchanged).
+- River bet sizes: `[0.33, 0.5, 0.75, 1.25]` (added 0.33x pot).
+- Flop and turn explicit all-in candidate cap: `ALL_IN_MAX_POT_MULTIPLE = 1.0` (down from `1.5`).
+
+On the same 20,000 six-max deals (120,000 hands per setting, seed 150), adding the smaller bet sizes improved all eight configurations over the 75% commitment baseline (+0.2 to +0.6 BB per 100 hands against regular bots, +0.1 to +0.3 against tight bots). Lowering `ALL_IN_MAX_POT_MULTIPLE` from 1.5 to 1.0 added further gains at 20 to 38 BB (+0.1 to +0.3 against regulars, +0.4 at 29 BB and +0.8 at 38 BB against tight bots).
+
+| Stacks | Bot | 75% baseline (seed 150) | +Smaller sizes (seed 150) | +1.0x all-in cap (seed 150) | Fresh check (seed 160) |
+|---|---|---:|---:|---:|---:|
+| 20 BB | Regular | +8.2 ± 1.0 | +8.4 ± 1.0 | +8.5 ± 1.0 | +8.7 ± 1.1 |
+| 29 BB | Regular | +12.7 ± 1.5 | +13.1 ± 1.5 | +13.4 ± 1.5 | +13.3 ± 1.5 |
+| 38 BB | Regular | +16.6 ± 1.9 | +16.9 ± 1.9 | +17.1 ± 1.9 | +17.6 ± 1.9 |
+| 100 BB | Regular | +31.4 ± 3.6 | +32.0 ± 3.6 | +31.9 ± 3.6 | +34.0 ± 3.8 |
+| 16,20,25,29,34,40 BB | Regular | | | | +10.0 ± 1.2 |
+| 20 BB | Tight | +17.2 ± 1.3 | +17.3 ± 1.3 | +17.2 ± 1.3 | +17.6 ± 1.3 |
+| 29 BB | Tight | +17.6 ± 1.6 | +17.8 ± 1.6 | +18.2 ± 1.7 | +18.2 ± 1.7 |
+| 38 BB | Tight | +20.2 ± 2.0 | +20.5 ± 2.0 | +21.3 ± 2.0 | +21.6 ± 2.1 |
+| 100 BB | Tight | +30.4 ± 4.3 | +30.7 ± 4.3 | +30.7 ± 4.3 | +30.9 ± 4.5 |
+| 16,20,25,29,34,40 BB | Tight | | | | +17.7 ± 1.4 |
+
+#### Reproduce the postflop sizing checks
+
+Run in Bash from `poker-helper/src-tauri`.
+
+```bash
+for bot in regular nit; do
+  for depth in 20 29 38 100 16,20,25,29,34,40; do
+    cargo run --release -p poker_sim -- --stack-bb "$depth" --bot "$bot" --deals 20000 --seed 160
+  done
+done
+```
+
+#### Postflop checks kept unchanged
+
+On the same 20,000 six-max deals (seed 160 across 20, 29, 38, 100 and `16,20,25,29,34,40` BB against both bots), we also tested two further postflop changes and kept both unchanged:
+
+- **Multiple raise sizes (`[2.0x, 2.5x, 3.0x]` instead of `3.0x`):** No consistent gain (+0.1 to -0.1 against regulars, -0.1 to -0.6 against tight bots).
+- **Higher out-of-position realization (`0.92` instead of `0.85`):** Lost against tight bots at every depth (-0.1 to -0.3) and split against regulars (-0.2 to +0.8).

@@ -26,17 +26,17 @@ const OUT_OF_POSITION_REALIZATION: f64 = 0.85;
 /// A bet or raise must beat the best passive line by this share of the pot.
 const SIMPLER_LINE_MARGIN: f64 = 0.01;
 const RAISE_MULTIPLIER: u64 = 3;
-const ALL_IN_MAX_POT_MULTIPLE: f64 = 1.5;
+const ALL_IN_MAX_POT_MULTIPLE: f64 = 1.0;
 const RIVER_ALL_IN_MAX_POT_MULTIPLE: f64 = 2.0;
 const MIN_DRAW_OUTS: u8 = 4;
 /// Share of the stack behind a draw may expect to win when it completes.
 const IMPLIED_ODDS_STACK_SHARE: f64 = 0.25;
 const MULTIWAY_RERAISE_EQUITY: f64 = 0.60;
 
-const DRY_FLOP_BET_SIZES: [f64; 3] = [0.33, 0.5, 0.75];
-const WET_FLOP_BET_SIZES: [f64; 3] = [0.5, 0.75, 1.0];
+const DRY_FLOP_BET_SIZES: [f64; 4] = [0.25, 0.33, 0.5, 0.75];
+const WET_FLOP_BET_SIZES: [f64; 4] = [0.33, 0.5, 0.75, 1.0];
 const TURN_BET_SIZES: [f64; 4] = [0.33, 0.5, 0.75, 1.0];
-const RIVER_BET_SIZES: [f64; 3] = [0.5, 0.75, 1.25];
+const RIVER_BET_SIZES: [f64; 4] = [0.33, 0.5, 0.75, 1.25];
 /// Opponent bet sizes, as shares of the pot, that the plan after a check covers.
 const PLANNED_BET_SIZES: [f64; 4] = [0.33, 0.5, 0.75, 1.0];
 /// Opponent raise sizes, as multiples of the hero's bet, that the plan after
@@ -1273,9 +1273,12 @@ mod tests {
         let two_tone = texture("Kh 7h 2c");
         let connected = texture("9h 8d 7c");
 
-        assert_eq!(PostflopStreet::Flop.bet_sizes(dry), &[0.33, 0.5, 0.75]);
+        assert_eq!(
+            PostflopStreet::Flop.bet_sizes(dry),
+            &[0.25, 0.33, 0.5, 0.75]
+        );
         for wet in [two_tone, connected] {
-            assert_eq!(PostflopStreet::Flop.bet_sizes(wet), &[0.5, 0.75, 1.0]);
+            assert_eq!(PostflopStreet::Flop.bet_sizes(wet), &[0.33, 0.5, 0.75, 1.0]);
         }
         assert_eq!(
             PostflopStreet::Turn.bet_sizes(texture("Kh 7d 2c 4s")),
@@ -1283,8 +1286,11 @@ mod tests {
         );
         assert_eq!(
             PostflopStreet::River.bet_sizes(texture("Kh 7d 2c 4s 8s")),
-            &[0.5, 0.75, 1.25]
+            &[0.33, 0.5, 0.75, 1.25]
         );
+        assert_eq!(PostflopStreet::Flop.all_in_max_pot_multiple(), 1.0);
+        assert_eq!(PostflopStreet::Turn.all_in_max_pot_multiple(), 1.0);
+        assert_eq!(PostflopStreet::River.all_in_max_pot_multiple(), 2.0);
     }
 
     #[test]
@@ -1652,7 +1658,7 @@ mod tests {
 
     #[test]
     fn exact_wager_uses_the_raise_total_and_calls_only_the_difference() {
-        let mut setup = heads_up_flop("9d Jd", "8c Jc Td");
+        let mut setup = heads_up_flop("Ah Jd", "8c Jc Td");
         setup.hero = SeatIndex(BUTTON);
         let checked = check(setup, 1);
         let table = TableState::new(checked.clone()).unwrap();
@@ -1730,7 +1736,7 @@ mod tests {
         let facing_raise = raise(bet(setup, 1, 10), BUTTON, 30);
         assert_eq!(
             advice(facing_raise).recommendation,
-            Recommendation::AllIn { total: Chips(195) }
+            Recommendation::RaiseTo { total: Chips(90) }
         );
     }
 
@@ -1744,7 +1750,7 @@ mod tests {
             before.recommendation,
             Recommendation::BetTo { total: Chips(10) }
         );
-        assert_eq!(before.if_reraised, Some(PlannedResponse::Call));
+        assert_eq!(before.if_reraised, Some(PlannedResponse::ReRaise));
         let plan = before.response_plan.unwrap();
         let bet = bet(checked, BUTTON, 10);
         for (total, response, action) in [
@@ -1755,13 +1761,13 @@ mod tests {
             ),
             (
                 30,
-                PlannedResponse::Call,
-                Recommendation::Call { amount: Chips(20) },
+                PlannedResponse::ReRaise,
+                Recommendation::RaiseTo { total: Chips(90) },
             ),
             (
                 40,
-                PlannedResponse::Call,
-                Recommendation::Call { amount: Chips(30) },
+                PlannedResponse::ReRaise,
+                Recommendation::RaiseTo { total: Chips(120) },
             ),
         ] {
             let planned = plan
@@ -1772,6 +1778,10 @@ mod tests {
             assert_eq!(planned.response, response);
             assert_eq!(advice(raise(bet.clone(), 1, total)).recommendation, action);
         }
+        assert_eq!(
+            advice(raise(bet, 1, 50)).recommendation,
+            Recommendation::AllIn { total: Chips(195) }
+        );
     }
 
     #[test]

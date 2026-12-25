@@ -240,12 +240,12 @@ fn resolve_intent(
     }
 }
 
-fn commits_the_stack(street: Street, raise_to: Chips, starting_stack: Chips) -> bool {
+pub(crate) fn commits_the_stack(street: Street, raise_to: Chips, starting_stack: Chips) -> bool {
     let total = u128::from(raise_to.0);
     let stack = u128::from(starting_stack.0);
     match street {
         Street::Preflop => total * 3 > stack,
-        Street::Flop | Street::Turn | Street::River => total * 5 > stack * 2,
+        Street::Flop | Street::Turn | Street::River => total * 4 > stack * 3,
     }
 }
 
@@ -320,9 +320,9 @@ mod tests {
         let bounds = legal(20, Some((60, 300)));
         for (street, threshold) in [
             (Street::Preflop, 100),
-            (Street::Flop, 120),
-            (Street::Turn, 120),
-            (Street::River, 120),
+            (Street::Flop, 225),
+            (Street::Turn, 225),
+            (Street::River, 225),
         ] {
             let raise =
                 |total| resolve_intent(Intent::RaiseTo(Chips(total)), &bounds, &player, street);
@@ -342,9 +342,9 @@ mod tests {
     #[test]
     fn postflop_commitment_uses_the_minimum_legal_raise() {
         let player = hero(300, 0);
-        let bounds = legal(65, Some((130, 300)));
+        let bounds = legal(115, Some((230, 300)));
         assert_eq!(
-            resolve_intent(Intent::RaiseTo(Chips(120)), &bounds, &player, Street::Turn),
+            resolve_intent(Intent::RaiseTo(Chips(225)), &bounds, &player, Street::Turn),
             Recommendation::AllIn { total: Chips(300) }
         );
     }
