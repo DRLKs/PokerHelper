@@ -155,3 +155,22 @@ Open work includes packaging the sidecar, reading empty seats and heads-up layou
 The Tauri development app opened the four supported images through the GTK file picker under Xvfb with WebKitGTK 2.50.5. The lobby image produced no table. In the [preflop example](../poker-helper/computer_vision/README.md#import-a-screenshot-in-the-desktop-app), submitting 51 for the call price with Enter showed the error in the review header. Correcting it to 50 filled the editor without saving a replay. **Get advice** recorded one preflop step with 350 in bets, zero in the earlier pot and a fold recommendation.
 
 To check cancellation, record that step in a disposable session, import the two-color river and press Escape while the reader is running. Wait for the process to finish. The editor and advice should still show the preflop hand. The test left the replay file byte-for-byte unchanged and created no opponent file. This check covers saved files on Linux, not live capture or Windows.
+
+## Single-window capture
+
+The [window capture module](../poker-helper/computer_vision/window_capture.py) adds two version 1 sidecar operations:
+
+- `list_capture_windows`: lists visible, non-minimized top-level windows with stable window IDs, titles and pixel dimensions on Linux X11 (`ewmh` / `python-xlib`) and Windows (`pygetwindow`). On Wayland without X11 display access, it returns a typed error explaining that file import or X11/XWayland is required.
+- `capture_window_cards`: re-queries the selected window's geometry by ID on every capture so resizes and moves are reflected, clips partially off-screen windows to the virtual screen bounds, rejects closed, minimized or off-screen windows, captures pixels in memory with `mss` as PNG bytes, and runs `analyze_cards` without writing to disk.
+
+The [Rust host](../poker-helper/src-tauri/src/vision_commands.rs) exposes `list_capture_windows` and `capture_window` under the same single-request-in-flight lock and request timeouts (10 s for listing, 15 s for capture). In the desktop app, **Capture window** opens the window selector in the same review dialog as **Import screenshot**, supports refreshing the list, retrying or recapturing from the same window, and canceling without modifying the active session, opponent book or replay archive.
+
+Automated checks in [test_window_capture.py](../poker-helper/computer_vision/tests/test_window_capture.py) and `vision_commands::tests` cover protocol version validation, closed or minimized window errors, Wayland/display errors, off-screen clipping, sidecar dispatch, and in-memory capture round-trips. Live Wayland portal capture, Windows runtime verification, sidecar packaging and Stage 6 continuous capture remain open.
+
+## Empty seats and heads-up tables
+
+`seat_reader.py` and `table_locator.py` now accept 2-to-3-player tables (including heads-up) on the calibrated six-seat layouts:
+
+- When fewer than four stacks are readable, `table_observation` accepts 2 or 3 readable stacks only if the hero cards or dealer button are also detected, breaking aspect-ratio ties cleanly. Unoccupied seats with no cards, no bet text and a low-contrast empty plate are reported with `evidence: "empty"` (`stack: null`, `bet: null`), while obscured or noisy seats stay `evidence: "unknown"`.
+- `table_locator.py` allows 2 or 3 matched stack anchors when all four table edges are confirmed (`support == 4`).
+- `poker_agent::vision` validates `Evidence::Empty` exclusively against `SeatStatus::Empty` with zero stack and zero bet, and `ScreenshotReview` allows confirming empty seats without requiring stack or bet text.

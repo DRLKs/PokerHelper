@@ -1,6 +1,6 @@
 use poker_agent::table::TableSnapshot;
 use poker_agent::vision::{Observation, TableReview};
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,29 +44,49 @@ pub struct Frame {
     elapsed_ms: u128,
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct CaptureWindow {
+    id: String,
+    title: String,
+    width: u32,
+    height: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct CapturedFrame {
+    image: String,
+    #[serde(flatten)]
+    frame: Frame,
+}
+
 #[derive(Deserialize)]
-struct Response {
+struct WindowList {
+    windows: Vec<CaptureWindow>,
+}
+
+#[derive(Deserialize)]
+struct Response<T> {
     id: u64,
     version: u8,
     #[serde(flatten)]
-    result: ReadResult,
+    result: ReadResult<T>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
-enum ReadResult {
-    Ok(Box<Frame>),
+enum ReadResult<T> {
+    Ok(Box<T>),
     Error { error: String },
 }
 
-fn parse_response(bytes: &[u8], id: u64) -> Result<Frame, String> {
-    let response: Response = serde_json::from_slice(bytes)
+fn parse_response<T: DeserializeOwned>(bytes: &[u8], id: u64) -> Result<T, String> {
+    let response: Response<T> = serde_json::from_slice(bytes)
         .map_err(|_| "The screenshot reader returned an invalid response.")?;
     if response.version != VERSION || response.id != id {
         return Err("The reader response did not match the screenshot request.".into());
     }
     match response.result {
-        ReadResult::Ok(frame) => Ok(*frame),
+        ReadResult::Ok(payload) => Ok(*payload),
         ReadResult::Error { error } => Err(error),
     }
 }
@@ -92,9 +112,7 @@ pub(super) fn development_sidecar() -> Result<std::process::Command, String> {
     Ok(command)
 }
 
-async fn read_frame(image: String, id: u64) -> Result<Frame, String> {
-    let request =
-        serde_json::json!({"type": "read_cards", "version": VERSION, "id": id, "image": image});
+async fn send_sidecar_request(request: serde_json::Value) -> Result<Vec<u8>, String> {
     let mut child = Command::from(development_sidecar()?)
         .kill_on_drop(true)
         .stdin(Stdio::piped())
@@ -120,7 +138,58 @@ async fn read_frame(image: String, id: u64) -> Result<Frame, String> {
             "The screenshot reader stopped. Check the computer_vision Python dependencies.".into(),
         );
     }
-    parse_response(&output.stdout, id)
+    Ok(output.stdout)
+}
+
+async fn read_frame(image: String, id: u64) -> Result<Frame, String> {
+    let request =
+        serde_json::json!({"type": "read_cards", "version": VERSION, "id": id, "image": image});
+    let stdout = send_sidecar_request(request).await?;
+    parse_response(&stdout, id)
+}
+
+#[tauri::command]
+pub async fn list_capture_windows() -> Result<Vec<CaptureWindow>, String> {
+    if !cfg!(debug_assertions) {
+        return Err("Window capture requires a development build.".into());
+    }
+    let _guard = READER
+        .try_lock()
+        .map_err(|_| "A vision request is still running. Try again shortly.")?;
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let request = serde_json::json!({"type": "list_capture_windows", "version": VERSION, "id": id});
+    let stdout = timeout(Duration::from_secs(10), send_sidecar_request(request))
+        .await
+        .map_err(|_| "Listing open windows timed out. Try again.")??;
+    let payload: WindowList = parse_response(&stdout, id)?;
+    Ok(payload.windows)
+}
+
+#[tauri::command]
+pub async fn capture_window(window_id: String) -> Result<CapturedFrame, String> {
+    if !cfg!(debug_assertions) {
+        return Err("Window capture requires a development build.".into());
+    }
+    if window_id.trim().is_empty() {
+        return Err("Select a window before capturing.".into());
+    }
+    let _guard = READER
+        .try_lock()
+        .map_err(|_| "A vision request is still running. Try again shortly.")?;
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let request = serde_json::json!({
+        "type": "capture_window_cards",
+        "version": VERSION,
+        "id": id,
+        "window_id": window_id,
+    });
+    let start = Instant::now();
+    let stdout = timeout(Duration::from_secs(15), send_sidecar_request(request))
+        .await
+        .map_err(|_| "Capturing the window timed out. Try again.")??;
+    let mut captured: CapturedFrame = parse_response(&stdout, id)?;
+    captured.frame.elapsed_ms = start.elapsed().as_millis();
+    Ok(captured)
 }
 
 #[tauri::command]
@@ -181,16 +250,49 @@ mod tests {
     #[test]
     fn rejects_mismatched_and_malformed_replies() {
         let reply = br#"{"version":1,"id":2,"status":"error","error":"Invalid image."}"#;
-        assert_eq!(parse_response(reply, 2).err().unwrap(), "Invalid image.");
-        assert!(parse_response(reply, 3).err().unwrap().contains("match"));
-        assert!(parse_response(
+        assert_eq!(
+            parse_response::<Frame>(reply, 2).err().unwrap(),
+            "Invalid image."
+        );
+        assert!(parse_response::<Frame>(reply, 3)
+            .err()
+            .unwrap()
+            .contains("match"));
+        assert!(parse_response::<Frame>(
             br#"{"version":2,"id":2,"status":"error","error":"ignored"}"#,
             2
         )
         .err()
         .unwrap()
         .contains("match"));
-        assert!(parse_response(b"{}", 2).is_err());
+        assert!(parse_response::<Frame>(b"{}", 2).is_err());
+    }
+
+    #[test]
+    fn parses_window_list_and_captured_frame_responses() {
+        let list_reply = br#"{"version":1,"id":5,"status":"ok","windows":[{"id":"42","title":"PokerStars","width":960,"height":700}]}"#;
+        let listed: WindowList = parse_response(list_reply, 5).unwrap();
+        assert_eq!(listed.windows.len(), 1);
+        assert_eq!(listed.windows[0].id, "42");
+        assert_eq!(listed.windows[0].title, "PokerStars");
+        assert_eq!(listed.windows[0].width, 960);
+
+        let mut frame_json: serde_json::Value = serde_json::from_str(PREFLOP).unwrap();
+        let object = frame_json.as_object_mut().unwrap();
+        object.insert("version".into(), json!(1));
+        object.insert("id".into(), json!(6));
+        object.insert("status".into(), json!("ok"));
+        object.insert("image".into(), json!("AAAA"));
+        object.insert("width".into(), json!(800));
+        object.insert("height".into(), json!(600));
+        object.insert("table_region".into(), json!(null));
+        object.insert("detections".into(), json!([]));
+        object.insert("raise_to".into(), json!(null));
+        let bytes = serde_json::to_vec(&frame_json).unwrap();
+        let captured: CapturedFrame = parse_response(&bytes, 6).unwrap();
+        assert_eq!(captured.image, "AAAA");
+        assert_eq!(captured.frame.width, 800);
+        assert_eq!(captured.frame.height, 600);
     }
 
     #[test]

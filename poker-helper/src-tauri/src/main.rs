@@ -161,6 +161,8 @@ fn main() {
             list_windows,
             vision_commands::read_screenshot,
             vision_commands::review_screenshot,
+            vision_commands::list_capture_windows,
+            vision_commands::capture_window,
             advisor_commands::observe_table,
             advisor_commands::replay_history,
             advisor_commands::response_to_wager,

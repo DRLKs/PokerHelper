@@ -9,7 +9,7 @@ export interface Region {
   height: number;
 }
 
-export type Evidence = 'cards_visible' | 'occupied' | 'dimmed' | 'unknown';
+export type Evidence = 'cards_visible' | 'occupied' | 'dimmed' | 'empty' | 'unknown';
 
 interface TableReading {
   hero_seat: number | null;
@@ -33,6 +33,17 @@ export interface Screenshot extends Observation {
   raise_to: string | null;
   table_region: Region | null;
   detections: { card: string | null; similarity: number; region: Region }[];
+}
+
+export interface CaptureWindow {
+  id: string;
+  title: string;
+  width: number;
+  height: number;
+}
+
+export interface CapturedScreenshot extends Screenshot {
+  image: string;
 }
 
 export interface ScreenshotReview {
@@ -67,11 +78,17 @@ export const correctedReading = (table: TableReading, fields: Record<string, str
         hero_seat: integer('heroSeat'),
         button_seat: integer('dealer'),
         collected_pot: table.collected_pot === null ? null : required('collected'),
-        seats: table.seats.map(({ evidence }, index) => ({
-          evidence,
-          stack: required(`stack-${index}`),
-          bet: required(`bet-${index}`),
-        })),
+        seats: table.seats.map(({ evidence }, index) => {
+          const status = required(`status-${index}`) as SeatStatus;
+          if (status === 'empty') {
+            return { evidence, stack: null, bet: null };
+          }
+          return {
+            evidence,
+            stack: required(`stack-${index}`),
+            bet: required(`bet-${index}`),
+          };
+        }),
       },
     },
     review: {

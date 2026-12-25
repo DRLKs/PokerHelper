@@ -176,40 +176,81 @@ def dealer_marker(pixels: np.ndarray, layout: Layout) -> int | None:
     return seats.pop() if len(seats) == 1 else None
 
 
+def empty_seat_strip(strip: np.ndarray) -> bool:
+    green = strip[:, :, 1]
+    peak = float(np.percentile(green, 99))
+    background = float(np.median(green))
+    if peak - background >= 30:
+        return False
+    return float(np.ptp(strip, axis=(0, 1)).max()) <= 45
+
+
 def table_observation(pixels: np.ndarray, hero_visible: bool) -> dict | None:
     height, width = pixels.shape[:2]
-    candidates = []
+    full_candidates = []
+    short_candidates = []
     for layout in LAYOUTS:
         if abs(width / height / (layout.size[0] / layout.size[1]) - 1) > 0.09:
             continue
         scaled = cv2.resize(pixels, layout.size, interpolation=cv2.INTER_AREA)
         stacks = stack_readings(scaled, layout)
-        if sum(stack is not None for stack, dimmed in stacks) >= 4:
-            candidates.append((layout, scaled, stacks))
-    if len(candidates) != 1:
+        readable = sum(stack is not None for stack, _ in stacks)
+        if readable >= 4:
+            full_candidates.append((readable, layout, scaled, stacks, dealer_marker(scaled, layout)))
+        elif readable >= 2:
+            button = dealer_marker(scaled, layout)
+            if hero_visible or button is not None:
+                short_candidates.append((readable, layout, scaled, stacks, button))
+    pool = full_candidates or short_candidates
+    if not pool:
         return None
-    layout, image, stacks = candidates[0]
+    best_count = max(item[0] for item in pool)
+    best = [item for item in pool if item[0] == best_count]
+    if len(best) > 1:
+        aspect = width / height
+        close = [
+            item
+            for item in best
+            if abs(aspect / (item[1].size[0] / item[1].size[1]) - 1) < 0.02
+        ]
+        if len(close) == 1:
+            best = close
+    if len(best) != 1:
+        return None
+    _, layout, image, stacks, button = best[0]
     seats = []
     for index, (stack, dimmed) in enumerate(stacks):
+        bet = bet_text(image, layout.bets[index], layout.amount_height)
+        has_cards = (index == 3 and hero_visible) or covered_cards(
+            image, layout.card_backs[index], layout.stack_height
+        )
         evidence = "unknown"
         if stack is not None:
             if dimmed:
                 evidence = "dimmed"
-            elif (index == 3 and hero_visible) or covered_cards(
-                image, layout.card_backs[index], layout.stack_height
-            ):
+            elif has_cards:
                 evidence = "cards_visible"
             else:
                 evidence = "occupied"
+        elif not has_cards and bet in (None, "0"):
+            strip = crop(
+                image,
+                layout.stacks[index],
+                round(layout.stack_height * 3.5),
+                round(layout.stack_height * 0.75),
+            )
+            if empty_seat_strip(strip):
+                evidence = "empty"
+                bet = None
         seats.append(
             {
                 "stack": stack,
-                "bet": bet_text(image, layout.bets[index], layout.amount_height),
+                "bet": bet,
                 "evidence": evidence,
             }
         )
     return {
-        "button_seat": dealer_marker(image, layout),
+        "button_seat": button,
         "hero_seat": 3 if hero_visible else None,
         "seats": seats,
         "collected_pot": bet_text(image, layout.middle, layout.amount_height)

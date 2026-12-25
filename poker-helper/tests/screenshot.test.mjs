@@ -58,3 +58,20 @@ test('fills a fresh draft from the validated snapshot with no names or double-co
   assert.deepEqual(draft.board[2], { rank: '3', suit: 'd' });
   assert.deepEqual(draft.seats[2], { name: '', status: 'folded', stack: 1000, committed: 25 });
 });
+
+test('allows empty seats without stack or bet text', () => {
+  const table = {
+    ...preflop.table,
+    seats: preflop.table.seats.map((seat, index) =>
+      index === 0 ? { stack: null, bet: null, evidence: 'empty' } : seat,
+    ),
+  };
+  const withEmpty = { ...fields, 'status-0': 'empty', 'stack-0': '', 'bet-0': '' };
+  const request = correctedReading(table, withEmpty);
+  assert.equal(request.review.statuses[0], 'empty');
+  assert.deepEqual(request.observation.table.seats[0], {
+    evidence: 'empty',
+    stack: null,
+    bet: null,
+  });
+});

@@ -40,7 +40,7 @@ def matching_rows(centers: np.ndarray) -> Iterator[tuple[np.ndarray, np.ndarray]
 
 def fit_region(
     centers: np.ndarray, layout: Layout, left: np.ndarray, right: np.ndarray, row: int
-) -> Region | None:
+) -> tuple[Region, int] | None:
     anchors = np.asarray(layout.stacks)
     span = anchors[row, 0] - anchors[-row, 0]
     scale = (right[0] - left[0]) / span
@@ -48,7 +48,8 @@ def fit_region(
     distances = np.abs(predicted[:, None] - centers[None, :, :2]).max(axis=2)
     nearest = distances.argmin(axis=1)
     matches = distances.min(axis=1) < layout.stack_height * scale * 0.5
-    if matches.sum() < 4:
+    matched_count = int(matches.sum())
+    if matched_count < 2:
         return None
     source = anchors[matches]
     target = centers[nearest[matches], :2]
@@ -58,7 +59,7 @@ def fit_region(
         scale = 1.0
     offset = np.median(target - scale * source, axis=0)
     size = scale * np.array(layout.size)
-    return Region(*map(int, np.floor(offset)), *map(round, size))
+    return Region(*map(int, np.floor(offset)), *map(round, size)), matched_count
 
 
 def nearby_edge(
@@ -112,26 +113,31 @@ def refine_region(pixels: np.ndarray, estimate: Region) -> tuple[Region, int] | 
     return Region(start, first, end - start, last - first), support
 
 
-def projected_regions(centers: np.ndarray) -> set[Region]:
-    estimates = set()
+def projected_regions(centers: np.ndarray) -> dict[Region, int]:
+    estimates: dict[Region, int] = {}
     for left, right in matching_rows(centers):
         for layout in LAYOUTS:
             for row in (1, 2):
-                estimate = fit_region(centers, layout, left, right, row)
-                if estimate is not None:
-                    estimates.add(estimate)
+                fitted = fit_region(centers, layout, left, right, row)
+                if fitted is not None:
+                    region, matched_count = fitted
+                    estimates[region] = max(estimates.get(region, 0), matched_count)
     return estimates
 
 
 def locate_table(pixels: np.ndarray) -> Region | None:
     centers = stack_centers(pixels)
-    if not 4 <= len(centers) <= 128:
+    if not 2 <= len(centers) <= 128:
         return None
     regions = []
-    for estimate in projected_regions(centers):
+    for estimate, matched_count in projected_regions(centers).items():
         candidate = refine_region(pixels, estimate)
-        if candidate is not None:
-            regions.append(candidate)
+        if candidate is None:
+            continue
+        region, support = candidate
+        if matched_count < 4 and support < 4:
+            continue
+        regions.append((region, support))
     if not regions:
         return None
     best, support = max(regions, key=lambda item: item[1])

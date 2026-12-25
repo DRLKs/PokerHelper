@@ -34,6 +34,7 @@ enum Evidence {
     CardsVisible,
     Occupied,
     Dimmed,
+    Empty,
     Unknown,
 }
 
@@ -106,6 +107,19 @@ impl Unit {
 
 impl SeatReading {
     fn reviewed(&self, unit: Unit, status: SeatStatus) -> Result<SnapshotSeat, String> {
+        if self.evidence == Evidence::Empty {
+            if status != SeatStatus::Empty {
+                return Err("The seat status conflicts with the screenshot.".into());
+            }
+            return Ok(SnapshotSeat {
+                seat: Seat {
+                    stack: Chips::ZERO,
+                    committed_this_street: Chips::ZERO,
+                    status: SeatStatus::Empty,
+                },
+                name: None,
+            });
+        }
         let compatible = match self.evidence {
             Evidence::Unknown => {
                 return Err("The reader could not verify this seat. Use manual entry.".into())
@@ -113,6 +127,7 @@ impl SeatReading {
             Evidence::CardsVisible => matches!(status, SeatStatus::Active | SeatStatus::AllIn),
             Evidence::Dimmed => matches!(status, SeatStatus::Folded | SeatStatus::SittingOut),
             Evidence::Occupied => status != SeatStatus::Empty,
+            Evidence::Empty => unreachable!(),
         };
         if !compatible {
             return Err("The seat status conflicts with the screenshot.".into());
@@ -154,6 +169,9 @@ impl Observation {
         let unit = self.unit();
         let mut pot = unit.amount(self.displayed_pot.as_deref(), "displayed pot")?;
         for (index, reading) in table.seats.iter().enumerate() {
+            if reading.evidence == Evidence::Empty && reading.bet.is_none() {
+                continue;
+            }
             let bet = unit.amount(
                 reading.bet.as_deref(),
                 &format!("bet at seat {}", index + 1),

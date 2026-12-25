@@ -132,3 +132,37 @@ fn antes_stay_in_the_pot_and_exclude_players_sitting_out() {
         .unwrap();
     assert_eq!(snapshot.pot, Chips(50));
 }
+
+#[test]
+fn accepts_empty_seats_and_heads_up_tables() {
+    let mut raw: Value = serde_json::from_str(PREFLOP).unwrap();
+    raw["displayed_pot"] = json!("150");
+    raw["call"] = json!("0");
+    raw["table"]["seats"][2] = json!({"stack": "7,983", "bet": "50", "evidence": "cards_visible"});
+    raw["table"]["seats"][3] = json!({"stack": "9,850", "bet": "100", "evidence": "cards_visible"});
+    for empty_seat in [0, 1, 4, 5] {
+        raw["table"]["seats"][empty_seat] =
+            json!({"stack": null, "bet": null, "evidence": "empty"});
+    }
+    let reading = observation(raw);
+    let confirmed: TableReview = serde_json::from_value(json!({
+        "street": "Preflop",
+        "blinds": {"small": 50, "big": 100, "ante": 0},
+        "statuses": ["empty", "empty", "active", "active", "empty", "empty"]
+    }))
+    .unwrap();
+    let snapshot = reading.snapshot(&confirmed).unwrap();
+    assert_eq!(snapshot.pot, Chips(0));
+    assert_eq!(snapshot.seats[0].seat.status, SeatStatus::Empty);
+    assert_eq!(snapshot.seats[0].seat.stack, Chips(0));
+    assert_eq!(snapshot.seats[2].seat.committed_this_street, Chips(50));
+    assert_eq!(snapshot.seats[3].seat.committed_this_street, Chips(100));
+
+    let conflict: TableReview = serde_json::from_value(json!({
+        "street": "Preflop",
+        "blinds": {"small": 50, "big": 100, "ante": 0},
+        "statuses": ["active", "empty", "active", "active", "empty", "empty"]
+    }))
+    .unwrap();
+    assert!(reading.snapshot(&conflict).is_err());
+}

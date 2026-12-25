@@ -13,6 +13,7 @@ from PIL import Image
 
 from card_reader import analyze_cards
 from screenshot import MAX_BYTES, decode_screenshot
+from window_capture import capture_window_response, list_windows_response
 
 try:
     import mss
@@ -479,6 +480,10 @@ def handle_command(command: dict) -> dict:
         }
     if command_type == "read_cards":
         return card_response(command)
+    if command_type == "list_capture_windows":
+        return list_windows_response(command)
+    if command_type == "capture_window_cards":
+        return capture_window_response(command)
     if command_type == "list_windows":
         return {"windows": get_poker_windows()}
     if command_type == "capture":
