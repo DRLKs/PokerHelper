@@ -1,6 +1,6 @@
 import { useRef, type FormEvent } from 'react';
 import { useScreenshotReview } from '../../application/useScreenshotReview';
-import type { Region, Screenshot } from '../../domain/screenshot';
+import { emptyTableReading, type Region, type Screenshot } from '../../domain/screenshot';
 import { SEAT_COUNT, type TableDraft } from '../../domain/tableDraft';
 import { seatLabel, seatStatusLabels } from '../format';
 
@@ -70,10 +70,14 @@ const SeatPicker = ({ name, label, value }: { name: string; label: string; value
 );
 
 const ReviewFields = ({ frame }: { frame: Screenshot }) => {
-  const { table } = frame;
-  if (!table) return null;
+  const table = frame.table ?? emptyTableReading();
   return (
     <>
+      {!frame.table && (
+        <p className="text-amber-300">
+          No supported six-seat layout was detected automatically. Fill in the table fields from the preview or capture another window.
+        </p>
+      )}
       {frame.displayed_pot?.endsWith('bb') && (
         <p className="text-amber-300">Big-blind amounts may be rounded. Replace every bb amount with exact chips or use another screenshot.</p>
       )}
@@ -112,8 +116,8 @@ const ReviewFields = ({ frame }: { frame: Screenshot }) => {
                 <option key={status} value={status}>{label}</option>)}
             </select>
           </label>
-          <Field name={`stack-${index}`} label="Stack" value={stack} optional={evidence === 'empty'} />
-          <Field name={`bet-${index}`} label="Bet" value={bet} optional={evidence === 'empty'} />
+          <Field name={`stack-${index}`} label="Stack" value={stack} optional />
+          <Field name={`bet-${index}`} label="Bet" value={bet} optional />
         </fieldset>
       ))}
     </>
@@ -174,8 +178,12 @@ export const ScreenshotReview = ({ disabled, onApply }: Props) => {
           )}
           <div className="flex items-center gap-2">
             {state.kind === 'review' && state.windowId && (
-              <button type="button" className="secondary-button" disabled={state.saving}
-                onClick={() => void capture(state.windowId!)}>Capture again</button>
+              <>
+                <button type="button" className="secondary-button" disabled={state.saving}
+                  onClick={() => void capture(state.windowId!)}>Capture again</button>
+                <button type="button" className="secondary-button" disabled={state.saving}
+                  onClick={() => void refreshWindows()}>Choose another window</button>
+              </>
             )}
             <button type="button" className="secondary-button" onClick={() => { cancel(); dialog.current?.close(); }}>Cancel</button>
           </div>

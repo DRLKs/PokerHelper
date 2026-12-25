@@ -2,6 +2,8 @@ import type { Blinds, SeatStatus, Street, TableSnapshot } from './advisor';
 import type { TableDraft } from './tableDraft';
 import { parseCard } from './types.ts';
 
+const REVIEW_SEAT_COUNT = 6;
+
 export interface Region {
   x: number;
   y: number;
@@ -11,12 +13,23 @@ export interface Region {
 
 export type Evidence = 'cards_visible' | 'occupied' | 'dimmed' | 'empty' | 'unknown';
 
-interface TableReading {
+export interface TableReading {
   hero_seat: number | null;
   button_seat: number | null;
   collected_pot: string | null;
   seats: { stack: string | null; bet: string | null; evidence: Evidence }[];
 }
+
+export const emptyTableReading = (): TableReading => ({
+  hero_seat: null,
+  button_seat: null,
+  collected_pot: null,
+  seats: Array.from({ length: REVIEW_SEAT_COUNT }, () => ({
+    stack: null,
+    bet: null,
+    evidence: 'unknown' as const,
+  })),
+});
 
 interface Observation {
   hero_candidate: string[] | null;
@@ -57,7 +70,11 @@ export interface ScreenshotReview {
 
 const cards = (text: string) => text.split(/\s+/).filter(Boolean);
 
-export const correctedReading = (table: TableReading, fields: Record<string, string>): ScreenshotReview => {
+export const correctedReading = (
+  table: TableReading | null,
+  fields: Record<string, string>,
+): ScreenshotReview => {
+  const baseTable = table ?? emptyTableReading();
   const required = (name: string) => {
     const value = fields[name]?.trim();
     if (!value) throw new Error('Complete all required fields. Enter 0 only for a confirmed zero.');
@@ -81,8 +98,8 @@ export const correctedReading = (table: TableReading, fields: Record<string, str
       table: {
         hero_seat: integer('heroSeat'),
         button_seat: integer('dealer'),
-        collected_pot: table.collected_pot === null ? null : required('collected'),
-        seats: table.seats.map(({ evidence }, index) => {
+        collected_pot: baseTable.collected_pot === null ? null : required('collected'),
+        seats: baseTable.seats.map(({ evidence }, index) => {
           const status = required(`status-${index}`) as SeatStatus;
           if (status === 'empty') {
             return { evidence, stack: null, bet: null };
@@ -98,7 +115,7 @@ export const correctedReading = (table: TableReading, fields: Record<string, str
     review: {
       street: required('street') as Street,
       blinds: { small: integer('small'), big: integer('big'), ante: integer('ante') },
-      statuses: table.seats.map((_, index) => required(`status-${index}`) as SeatStatus),
+      statuses: baseTable.seats.map((_, index) => required(`status-${index}`) as SeatStatus),
     },
   };
 };

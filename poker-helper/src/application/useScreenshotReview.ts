@@ -85,11 +85,6 @@ export const useScreenshotReview = (apply: (draft: TableDraft) => void) => {
       const preview = await dataUrl(file);
       if (request !== generation.current) return;
       const frame = await readScreenshot(preview.slice(preview.indexOf(',') + 1));
-      if (!frame.table) {
-        throw new Error(
-          'No supported six-seat table found. Choose another screenshot or enter the hand manually.',
-        );
-      }
       if (request === generation.current) {
         setState({ kind: 'review', preview, frame, saving: false });
       }
@@ -106,11 +101,6 @@ export const useScreenshotReview = (apply: (draft: TableDraft) => void) => {
     try {
       const captured = await captureWindow(windowId);
       if (request !== generation.current) return;
-      if (!captured.table) {
-        throw new Error(
-          'No supported six-seat table found in this window. Choose another window or enter the hand manually.',
-        );
-      }
       const preview = `data:image/png;base64,${captured.image}`;
       setState({ kind: 'review', preview, frame: captured, saving: false, windowId });
     } catch (reason) {
@@ -121,7 +111,7 @@ export const useScreenshotReview = (apply: (draft: TableDraft) => void) => {
   };
 
   const submit = async (fields: Record<string, string>) => {
-    if (state.kind !== 'review' || !state.frame.table || state.saving) return;
+    if (state.kind !== 'review' || state.saving) return;
     const request = ++generation.current;
     setState({ ...state, saving: true, error: undefined });
     try {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { correctedReading, reviewedDraft } from '../src/domain/screenshot.ts';
+import { correctedReading, emptyTableReading, reviewedDraft } from '../src/domain/screenshot.ts';
 
 const fixture = name => JSON.parse(readFileSync(new URL(`../computer_vision/tests/tables/${name}.json`, import.meta.url)));
 const preflop = fixture('preflop');
@@ -74,4 +74,24 @@ test('allows empty seats without stack or bet text', () => {
     stack: null,
     bet: null,
   });
+});
+
+test('supports manual review when no table layout was detected', () => {
+  const blank = emptyTableReading();
+  assert.equal(blank.seats.length, 6);
+  assert.equal(blank.hero_seat, null);
+  assert.equal(blank.button_seat, null);
+
+  const manual = {
+    ...fields,
+    'status-0': 'empty',
+    'stack-0': '',
+    'bet-0': '',
+  };
+  const request = correctedReading(null, manual);
+  assert.equal(request.observation.table.collected_pot, null);
+  assert.equal(request.observation.table.seats[0].evidence, 'unknown');
+  assert.equal(request.observation.table.seats[0].stack, null);
+  assert.equal(request.review.statuses[0], 'empty');
+  assert.equal(request.observation.table.seats[3].stack, fields['stack-3']);
 });
