@@ -11,6 +11,7 @@ from window_capture import (
     PROTOCOL_VERSION,
     CaptureError,
     CaptureWindow,
+    capture_window_session,
     grab_window_png,
     list_windows,
 )
@@ -215,17 +216,27 @@ def capture_sequence_response(
     outcome: SequenceOutcome | None = None
 
     try:
-        for poll in range(max_polls):
-            if poll > 0 and raw_interval > 0:
-                sleeper(raw_interval / 1000.0)
-            windows = resolve_windows()
-            target = next((window for window in windows if window.window_id == window_id), None)
-            if target is None:
-                raise CaptureError("The selected window is no longer available or is minimized.")
-            png_bytes = capture_png(target)
-            outcome = sequence.push(png_bytes, analyzer=analyzer)
-            if outcome.status in ("ready", "review_needed"):
-                break
+        windows = resolve_windows()
+        target = next((window for window in windows if window.window_id == window_id), None)
+        if target is None:
+            raise CaptureError("The selected window is no longer available or is minimized.")
+        with capture_window_session(target, sleeper=sleeper):
+            for poll in range(max_polls):
+                if poll > 0:
+                    if raw_interval > 0:
+                        sleeper(raw_interval / 1000.0)
+                    windows = resolve_windows()
+                    target = next(
+                        (window for window in windows if window.window_id == window_id), None
+                    )
+                    if target is None:
+                        raise CaptureError(
+                            "The selected window is no longer available or is minimized."
+                        )
+                png_bytes = capture_png(target)
+                outcome = sequence.push(png_bytes, analyzer=analyzer)
+                if outcome.status in ("ready", "review_needed"):
+                    break
     except (CaptureError, ValueError) as error:
         return {**response, "status": "error", "error": str(error)}
 

@@ -14,7 +14,14 @@ from PIL import Image
 from card_reader import analyze_cards
 from frame_sequence import capture_sequence_response
 from screenshot import MAX_BYTES, decode_screenshot
-from window_capture import capture_window_response, list_windows_response
+from window_capture import (
+    CaptureError,
+    capture_window_response,
+    capture_window_session,
+    grab_window_png,
+    list_windows,
+    list_windows_response,
+)
 
 try:
     import mss
@@ -160,28 +167,12 @@ def capture_full_screen() -> Optional[np.ndarray]:
 def get_poker_windows() -> List[str]:
     """Returns the list of available windows."""
     try:
-        if platform.system() == "Linux" and EWMH_AVAILABLE and ewmh:
-            windows = ewmh.getClientList()
-            poker_windows = []
-            for win in windows:
-                try:
-                    name = ewmh.getWmName(win)
-                    if name:
-                        if isinstance(name, bytes):
-                            name = name.decode('utf-8', errors='ignore')
-                        poker_windows.append(name)
-                except Exception:
-                    continue
-            return poker_windows
-        else:
-            try:
-                import pygetwindow as gw
-                windows = gw.getAllTitles()
-                return [w for w in windows if w.strip()]
-            except ImportError:
-                return []
-    except Exception as e:
-        print(f"[ERROR] get_poker_windows: {e}", file=sys.stderr)
+        return [window.title for window in list_windows()]
+    except CaptureError as error:
+        print(f"[ERROR] get_poker_windows: {error}", file=sys.stderr)
+        return []
+    except Exception as error:
+        print(f"[ERROR] get_poker_windows: {error}", file=sys.stderr)
         return []
 
 
@@ -231,26 +222,18 @@ def capture_window(window_title: str) -> Dict[str, Any]:
         Dict with the base64 image and its dimensions, or an error
     """
     try:
-        bbox = get_window_bbox(window_title)
-        
-        if not bbox:
+        target = next((window for window in list_windows() if window.title == window_title), None)
+        if target is None:
             return {"error": f"Window not found: {window_title}"}
-        
-        img_array = capture_screen_region(bbox)
-        
-        if img_array is None:
-            return {"error": "Failed to capture screen"}
-        
-        image = Image.fromarray(img_array)
-        buffered = BytesIO()
-        image.save(buffered, format="PNG")
-        img_str = base64.b64encode(buffered.getvalue()).decode()
-        
+        with capture_window_session(target):
+            png_bytes = grab_window_png(target)
+        with Image.open(BytesIO(png_bytes)) as image:
+            width, height = image.size
         return {
-            "image": img_str,
-            "width": image.width,
-            "height": image.height,
-            "bbox": list(bbox)
+            "image": base64.b64encode(png_bytes).decode("ascii"),
+            "width": width,
+            "height": height,
+            "bbox": [target.left, target.top, target.left + target.width, target.top + target.height],
         }
     except Exception as e:
         return {"error": str(e)}
