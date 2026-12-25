@@ -55,6 +55,14 @@ pub struct CaptureWindow {
 #[derive(Deserialize, Serialize)]
 pub struct CapturedFrame {
     image: String,
+    #[serde(default)]
+    attempts: u32,
+    #[serde(default)]
+    duplicates_skipped: u32,
+    #[serde(default)]
+    hand_reset: bool,
+    #[serde(default)]
+    needs_review: bool,
     #[serde(flatten)]
     frame: Frame,
 }
@@ -178,10 +186,12 @@ pub async fn capture_window(window_id: String) -> Result<CapturedFrame, String> 
         .map_err(|_| "A vision request is still running. Try again shortly.")?;
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let request = serde_json::json!({
-        "type": "capture_window_cards",
+        "type": "capture_window_sequence",
         "version": VERSION,
         "id": id,
         "window_id": window_id,
+        "max_frames": 3,
+        "interval_ms": 150,
     });
     let start = Instant::now();
     let stdout = timeout(Duration::from_secs(15), send_sidecar_request(request))

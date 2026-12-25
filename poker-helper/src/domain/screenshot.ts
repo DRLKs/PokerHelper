@@ -33,6 +33,10 @@ export interface Screenshot extends Observation {
   raise_to: string | null;
   table_region: Region | null;
   detections: { card: string | null; similarity: number; region: Region }[];
+  attempts?: number;
+  duplicates_skipped?: number;
+  hand_reset?: boolean;
+  needs_review?: boolean;
 }
 
 export interface CaptureWindow {

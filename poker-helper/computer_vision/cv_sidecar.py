@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image
 
 from card_reader import analyze_cards
+from frame_sequence import capture_sequence_response
 from screenshot import MAX_BYTES, decode_screenshot
 from window_capture import capture_window_response, list_windows_response
 
@@ -484,6 +485,8 @@ def handle_command(command: dict) -> dict:
         return list_windows_response(command)
     if command_type == "capture_window_cards":
         return capture_window_response(command)
+    if command_type == "capture_window_sequence":
+        return capture_sequence_response(command)
     if command_type == "list_windows":
         return {"windows": get_poker_windows()}
     if command_type == "capture":

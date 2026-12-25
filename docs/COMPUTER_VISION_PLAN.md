@@ -174,3 +174,13 @@ Automated checks in [test_window_capture.py](../poker-helper/computer_vision/tes
 - When fewer than four stacks are readable, `table_observation` accepts 2 or 3 readable stacks only if the hero cards or dealer button are also detected, breaking aspect-ratio ties cleanly. Unoccupied seats with no cards, no bet text and a low-contrast empty plate are reported with `evidence: "empty"` (`stack: null`, `bet: null`), while obscured or noisy seats stay `evidence: "unknown"`.
 - `table_locator.py` allows 2 or 3 matched stack anchors when all four table edges are confirmed (`support == 4`).
 - `poker_agent::vision` validates `Evidence::Empty` exclusively against `SeatStatus::Empty` with zero stack and zero bet, and `ScreenshotReview` allows confirming empty seats without requiring stack or bet text.
+
+## Repeated-frame capture and hand boundaries
+
+The [frame sequence module](../poker-helper/computer_vision/frame_sequence.py) adds a version 1 `capture_window_sequence` operation and a `FrameSequence` state machine:
+
+- Duplicate frames are detected by SHA-256 fingerprint and skipped without re-running `analyze_cards`.
+- Uncertain frames (missing table, hero cards, pot, call price, button, or any seat with `unknown` evidence) are retried up to `max_frames` (1 to 5, default 3) spaced by `interval_ms` (default 150 ms). Capture stops immediately when a complete frame is read; otherwise it returns the highest-scoring observation from the current hand with `needs_review: true`.
+- Hand boundaries (changed hero cards, moved dealer button, or shrunken/changed board) reset the retry buffer so observations are never combined across hands.
+
+`vision_commands::capture_window` now uses `capture_window_sequence`, and `ScreenshotReview` displays the frame count, skipped duplicate count, hand-reset notice and review notice in the preview caption. Automated sequence checks live in [test_frame_sequence.py](../poker-helper/computer_vision/tests/test_frame_sequence.py).

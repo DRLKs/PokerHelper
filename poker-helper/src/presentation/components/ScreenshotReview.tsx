@@ -19,7 +19,17 @@ const Preview = ({ frame, preview }: { frame: Screenshot; preview: string }) => 
       </svg>
     </div>
     <figcaption className="space-y-2 text-xs text-slate-300">
-      <p>{frame.width} × {frame.height} px · Read in {frame.elapsed_ms} ms</p>
+      <p>
+        {frame.width} × {frame.height} px · Read in {frame.elapsed_ms} ms
+        {frame.attempts ? ` · ${frame.attempts} ${frame.attempts === 1 ? 'frame' : 'frames'}` : ''}
+        {frame.duplicates_skipped ? ` · ${frame.duplicates_skipped} duplicate skipped` : ''}
+      </p>
+      {frame.hand_reset && (
+        <p className="text-amber-300">A new hand started during capture; earlier frames were discarded.</p>
+      )}
+      {frame.needs_review && (
+        <p className="text-amber-300">Some fields stayed uncertain after retrying. Confirm them before filling the editor.</p>
+      )}
       <p>Card similarity</p>
       <div className="flex flex-wrap gap-2">
         {frame.detections.map(({ card, similarity }, index) => (
