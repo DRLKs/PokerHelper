@@ -107,10 +107,9 @@ impl Unit {
 
 impl SeatReading {
     fn reviewed(&self, unit: Unit, status: SeatStatus) -> Result<SnapshotSeat, String> {
-        if self.evidence == Evidence::Empty {
-            if status != SeatStatus::Empty {
-                return Err("The seat status conflicts with the screenshot.".into());
-            }
+        if status == SeatStatus::Empty
+            && matches!(self.evidence, Evidence::Empty | Evidence::Unknown)
+        {
             return Ok(SnapshotSeat {
                 seat: Seat {
                     stack: Chips::ZERO,
@@ -121,13 +120,11 @@ impl SeatReading {
             });
         }
         let compatible = match self.evidence {
-            Evidence::Unknown => {
-                return Err("The reader could not verify this seat. Use manual entry.".into())
-            }
+            Evidence::Unknown => true,
             Evidence::CardsVisible => matches!(status, SeatStatus::Active | SeatStatus::AllIn),
             Evidence::Dimmed => matches!(status, SeatStatus::Folded | SeatStatus::SittingOut),
             Evidence::Occupied => status != SeatStatus::Empty,
-            Evidence::Empty => unreachable!(),
+            Evidence::Empty => false,
         };
         if !compatible {
             return Err("The seat status conflicts with the screenshot.".into());
@@ -164,12 +161,16 @@ impl Observation {
         }
     }
 
-    pub fn earlier_pot(&self) -> Result<Chips, String> {
+    fn earlier_pot_for_statuses(
+        &self,
+        statuses: Option<&[SeatStatus; 6]>,
+    ) -> Result<Chips, String> {
         let table = self.table()?;
         let unit = self.unit();
         let mut pot = unit.amount(self.displayed_pot.as_deref(), "displayed pot")?;
         for (index, reading) in table.seats.iter().enumerate() {
-            if reading.evidence == Evidence::Empty && reading.bet.is_none() {
+            let confirmed_empty = statuses.is_some_and(|list| list[index] == SeatStatus::Empty);
+            if (reading.evidence == Evidence::Empty || confirmed_empty) && reading.bet.is_none() {
                 continue;
             }
             let bet = unit.amount(
@@ -190,9 +191,13 @@ impl Observation {
         Ok(pot)
     }
 
+    pub fn earlier_pot(&self) -> Result<Chips, String> {
+        self.earlier_pot_for_statuses(None)
+    }
+
     pub fn snapshot(&self, review: &TableReview) -> Result<TableSnapshot, String> {
         let table = self.table()?;
-        let pot = self.earlier_pot()?;
+        let pot = self.earlier_pot_for_statuses(Some(&review.statuses))?;
         let board = self.board_candidate.clone().unwrap_or_default();
         if board.len() != review.street.board_len() {
             return Err("The detected board does not match the confirmed street.".into());

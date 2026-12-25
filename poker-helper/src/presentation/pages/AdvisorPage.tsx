@@ -68,7 +68,7 @@ export const AdvisorPage = ({ onObserved }: { onObserved: () => void }) => {
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {import.meta.env.DEV && <ScreenshotReview disabled={requesting} onApply={reviewed => {
+                {import.meta.env.DEV && <ScreenshotReview disabled={requesting} blinds={draft.blinds} onApply={reviewed => {
                   advisor.importDraft(reviewed);
                   setTarget('board');
                 }} />}

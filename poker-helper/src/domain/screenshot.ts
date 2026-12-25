@@ -31,6 +31,32 @@ export const emptyTableReading = (): TableReading => ({
   })),
 });
 
+export const inferredStreet = (board: string[] | null): Street | '' => {
+  const count = board?.length ?? 0;
+  if (count === 0) return 'Preflop';
+  if (count === 3) return 'Flop';
+  if (count === 4) return 'Turn';
+  if (count === 5) return 'River';
+  return '';
+};
+
+const isZeroAmount = (amount: string | null): boolean =>
+  amount !== null && /^[$€£]?0(?:\.0+)?$/.test(amount.trim());
+
+export const inferredSeatStatus = (evidence: Evidence, stack: string | null): SeatStatus | '' => {
+  switch (evidence) {
+    case 'cards_visible':
+      return isZeroAmount(stack) ? 'all_in' : 'active';
+    case 'dimmed':
+      return 'folded';
+    case 'empty':
+      return 'empty';
+    case 'occupied':
+    case 'unknown':
+      return '';
+  }
+};
+
 interface Observation {
   hero_candidate: string[] | null;
   board_candidate: string[] | null;

@@ -1,6 +1,13 @@
 import { useRef, type FormEvent } from 'react';
 import { useScreenshotReview } from '../../application/useScreenshotReview';
-import { emptyTableReading, type Region, type Screenshot } from '../../domain/screenshot';
+import type { Blinds } from '../../domain/advisor';
+import {
+  emptyTableReading,
+  inferredSeatStatus,
+  inferredStreet,
+  type Region,
+  type Screenshot,
+} from '../../domain/screenshot';
 import { SEAT_COUNT, type TableDraft } from '../../domain/tableDraft';
 import { seatLabel, seatStatusLabels } from '../format';
 
@@ -69,8 +76,9 @@ const SeatPicker = ({ name, label, value }: { name: string; label: string; value
   </label>
 );
 
-const ReviewFields = ({ frame }: { frame: Screenshot }) => {
+const ReviewFields = ({ frame, blinds }: { frame: Screenshot; blinds: Blinds }) => {
   const table = frame.table ?? emptyTableReading();
+  const zeroAmount = frame.displayed_pot?.startsWith('$') ? '$0' : '0';
   return (
     <>
       {!frame.table && (
@@ -85,7 +93,7 @@ const ReviewFields = ({ frame }: { frame: Screenshot }) => {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         <label className="chip-field">
           <span>Street</span>
-          <select className="seat-select" name="street" defaultValue="" required>
+          <select className="seat-select" name="street" defaultValue={inferredStreet(frame.board_candidate)} required>
             <option value="">Confirm</option>
             {['Preflop', 'Flop', 'Turn', 'River'].map(street => <option key={street}>{street}</option>)}
           </select>
@@ -94,15 +102,15 @@ const ReviewFields = ({ frame }: { frame: Screenshot }) => {
         <Field name="board" label="Board" value={frame.board_candidate?.join(' ')} optional />
         <SeatPicker name="heroSeat" label="You" value={table.hero_seat} />
         <SeatPicker name="dealer" label="Dealer" value={table.button_seat} />
-        <Field name="call" label="To call" value={frame.call} />
+        <Field name="call" label="To call" value={frame.call ?? zeroAmount} />
         <Field name="pot" label="Total incl. bets" value={frame.displayed_pot} />
         {table.collected_pot !== null && <Field name="collected" label="Collected pot" value={table.collected_pot} />}
       </div>
       <p>Keep dollar signs on cash amounts. Enter blinds and ante in whole chips or cents. Enter 0 for no ante.</p>
       <div className="grid grid-cols-3 gap-2">
-        <Field name="small" label="Small blind" />
-        <Field name="big" label="Big blind" />
-        <Field name="ante" label="Ante" />
+        <Field name="small" label="Small blind" value={String(blinds.small)} />
+        <Field name="big" label="Big blind" value={String(blinds.big)} />
+        <Field name="ante" label="Ante" value={String(blinds.ante)} />
       </div>
       <p>Seats run clockwise from the top. Confirm each status.</p>
       {table.seats.map(({ stack, bet, evidence }, index) => (
@@ -110,14 +118,24 @@ const ReviewFields = ({ frame }: { frame: Screenshot }) => {
           <legend className="sr-only">{seatLabel(index)}</legend>
           <label className="chip-field">
             <span>{seatLabel(index)} · {evidence.replace('_', ' ')}</span>
-            <select className="seat-select" name={`status-${index}`} defaultValue={evidence === 'empty' ? 'empty' : ''} required>
+            <select
+              className="seat-select"
+              name={`status-${index}`}
+              defaultValue={inferredSeatStatus(evidence, stack)}
+              required
+            >
               <option value="">Status</option>
               {Object.entries(seatStatusLabels).map(([status, label]) =>
                 <option key={status} value={status}>{label}</option>)}
             </select>
           </label>
           <Field name={`stack-${index}`} label="Stack" value={stack} optional />
-          <Field name={`bet-${index}`} label="Bet" value={bet} optional />
+          <Field
+            name={`bet-${index}`}
+            label="Bet"
+            value={bet ?? (evidence === 'empty' ? '' : zeroAmount)}
+            optional
+          />
         </fieldset>
       ))}
     </>
@@ -126,10 +144,11 @@ const ReviewFields = ({ frame }: { frame: Screenshot }) => {
 
 interface Props {
   disabled: boolean;
+  blinds: Blinds;
   onApply: (draft: TableDraft) => void;
 }
 
-export const ScreenshotReview = ({ disabled, onApply }: Props) => {
+export const ScreenshotReview = ({ disabled, blinds, onApply }: Props) => {
   const picker = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const { state, read, refreshWindows, capture, submit, cancel } = useScreenshotReview(draft => {
@@ -231,9 +250,14 @@ export const ScreenshotReview = ({ disabled, onApply }: Props) => {
         {state.kind === 'review' && (
           <div className="grid items-start gap-5 pb-5 lg:grid-cols-2">
             <Preview preview={state.preview} frame={state.frame} />
-            <form autoComplete="off" className="space-y-4 text-xs leading-relaxed text-slate-300" onSubmit={handleReview}>
+            <form
+              key={state.preview}
+              autoComplete="off"
+              className="space-y-4 text-xs leading-relaxed text-slate-300"
+              onSubmit={handleReview}
+            >
               <fieldset disabled={state.saving} className="min-w-0 space-y-3">
-                <ReviewFields frame={state.frame} />
+                <ReviewFields frame={state.frame} blinds={blinds} />
               </fieldset>
               <p>This replaces the editor fields and clears player names. Get advice records the hand.</p>
               <button type="submit" className="calculate-button" disabled={state.saving}>

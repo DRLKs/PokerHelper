@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { correctedReading, emptyTableReading, reviewedDraft } from '../src/domain/screenshot.ts';
+import {
+  correctedReading,
+  emptyTableReading,
+  inferredSeatStatus,
+  inferredStreet,
+  reviewedDraft,
+} from '../src/domain/screenshot.ts';
 
 const fixture = name => JSON.parse(readFileSync(new URL(`../computer_vision/tests/tables/${name}.json`, import.meta.url)));
 const preflop = fixture('preflop');
@@ -94,4 +100,20 @@ test('supports manual review when no table layout was detected', () => {
   assert.equal(request.observation.table.seats[0].stack, null);
   assert.equal(request.review.statuses[0], 'empty');
   assert.equal(request.observation.table.seats[3].stack, fields['stack-3']);
+});
+
+test('infers street from board count and seat status from vision evidence', () => {
+  assert.equal(inferredStreet(null), 'Preflop');
+  assert.equal(inferredStreet([]), 'Preflop');
+  assert.equal(inferredStreet(['Ah', '7c', '2d']), 'Flop');
+  assert.equal(inferredStreet(['Ah', '7c', '2d', 'Kd']), 'Turn');
+  assert.equal(inferredStreet(['Ah', '7c', '2d', 'Kd', '9s']), 'River');
+  assert.equal(inferredStreet(['Ah', '7c']), '');
+
+  assert.equal(inferredSeatStatus('cards_visible', '10,000'), 'active');
+  assert.equal(inferredSeatStatus('cards_visible', '$0.00'), 'all_in');
+  assert.equal(inferredSeatStatus('dimmed', '8,000'), 'folded');
+  assert.equal(inferredSeatStatus('empty', null), 'empty');
+  assert.equal(inferredSeatStatus('occupied', '5,000'), '');
+  assert.equal(inferredSeatStatus('unknown', null), '');
 });

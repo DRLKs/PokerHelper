@@ -94,7 +94,6 @@ fn rejects_missing_or_inconsistent_screenshot_fields() {
         ("/table/button_seat", Value::Null),
         ("/table/seats/3/stack", Value::Null),
         ("/table/seats/1/stack", json!("18446744073709551615")),
-        ("/table/seats/0/evidence", json!("unknown")),
         ("/table/seats/3/evidence", json!("dimmed")),
         ("/call", Value::Null),
         ("/call", json!("100")),
@@ -165,4 +164,29 @@ fn accepts_empty_seats_and_heads_up_tables() {
     }))
     .unwrap();
     assert!(reading.snapshot(&conflict).is_err());
+}
+
+#[test]
+fn accepts_user_confirmed_unknown_seats_including_empty() {
+    let mut raw: Value = serde_json::from_str(PREFLOP).unwrap();
+    raw["displayed_pot"] = json!("150");
+    raw["call"] = json!("0");
+    raw["table"]["seats"][2] = json!({"stack": "7,983", "bet": "50", "evidence": "unknown"});
+    raw["table"]["seats"][3] = json!({"stack": "9,850", "bet": "100", "evidence": "unknown"});
+    for empty_seat in [0, 1, 4, 5] {
+        raw["table"]["seats"][empty_seat] =
+            json!({"stack": null, "bet": null, "evidence": "unknown"});
+    }
+    let reading = observation(raw);
+    let confirmed: TableReview = serde_json::from_value(json!({
+        "street": "Preflop",
+        "blinds": {"small": 50, "big": 100, "ante": 0},
+        "statuses": ["empty", "empty", "active", "active", "empty", "empty"]
+    }))
+    .unwrap();
+    let snapshot = reading.snapshot(&confirmed).unwrap();
+    assert_eq!(snapshot.pot, Chips(0));
+    assert_eq!(snapshot.seats[1].seat.status, SeatStatus::Empty);
+    assert_eq!(snapshot.seats[2].seat.committed_this_street, Chips(50));
+    assert_eq!(snapshot.seats[3].seat.committed_this_street, Chips(100));
 }
