@@ -7,10 +7,10 @@ license = "MIT"
 edition = "2021"
 
 [build-dependencies]
-tauri-build = { version = "1.5", features = [] }
+tauri-build = { version = "~2.7", features = [] }
 
 [dependencies]
-tauri = { version = "1.5", features = ["shell-open"] }
+tauri = { version = "~2.12", features = [] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 tokio = { version = "1", features = ["full"] }
@@ -19,7 +19,7 @@ tokio = { version = "1", features = ["full"] }
 poker_agent = { path = "crates/poker_agent" }
 
 [dev-dependencies]
-tauri = { version = "1.5", features = ["test"] }
+tauri = { version = "~2.12", features = ["test"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

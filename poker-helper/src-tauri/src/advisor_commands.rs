@@ -169,38 +169,49 @@ mod tests {
         }})
     }
 
-    fn command_payload(command: &str, inner: serde_json::Value) -> tauri::InvokePayload {
-        use tauri::api::ipc::CallbackFn;
-
-        tauri::InvokePayload {
+    fn command_request(command: &str, inner: serde_json::Value) -> tauri::webview::InvokeRequest {
+        tauri::webview::InvokeRequest {
             cmd: command.into(),
-            tauri_module: None,
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            inner,
-            invoke_key: Some(tauri::test::INVOKE_KEY.into()),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: if cfg!(any(windows, target_os = "android")) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
+            body: tauri::ipc::InvokeBody::Json(inner),
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
         }
+    }
+
+    fn invoke_json(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        command: &str,
+        inner: serde_json::Value,
+    ) -> Result<serde_json::Value, serde_json::Value> {
+        tauri::test::get_ipc_response(webview, command_request(command, inner))
+            .map(|body| body.deserialize::<serde_json::Value>().unwrap())
     }
 
     #[test]
     fn exact_wager_command_uses_the_observed_table() {
-        use serde_json::{json, Value};
-        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets};
-        use tauri::Manager;
+        use serde_json::json;
+        use tauri::test::{mock_builder, mock_context, noop_assets};
 
         let app = mock_builder()
             .manage(AdvisorState::load(None))
             .invoke_handler(tauri::generate_handler![observe_table, response_to_wager])
             .build(mock_context(noop_assets()))
             .unwrap();
-        let window = app.get_window("main").unwrap();
-        let query = || {
-            let payload = command_payload("response_to_wager", json!({"opponentTotal": 194}));
-            get_ipc_response::<Value>(&window, payload)
-        };
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let query = || invoke_json(&webview, "response_to_wager", json!({"opponentTotal": 194}));
         assert!(query().is_err());
-        let observation = command_payload("observe_table", heads_up_observation());
-        let update = get_ipc_response::<Value>(&window, observation).unwrap();
+        let update = invoke_json(&webview, "observe_table", heads_up_observation()).unwrap();
         let bounds = &update["advice"]["response_plan"]["wager_bounds"];
         let bet = update["advice"]["recommendation"]["total"]
             .as_u64()
@@ -220,8 +231,7 @@ mod tests {
     #[test]
     fn replay_survives_restart_without_restoring_live_play() {
         use serde_json::Value;
-        use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets};
-        use tauri::Manager;
+        use tauri::test::{mock_builder, mock_context, noop_assets};
 
         let dir = scratch_dir("replay-command");
         let launch = || {
@@ -235,19 +245,16 @@ mod tests {
                 .build(mock_context(noop_assets()))
                 .unwrap()
         };
-        let observed = || command_payload("observe_table", heads_up_observation());
-        let read = || command_payload("replay_history", serde_json::json!({}));
         let before = {
             let app = launch();
-            let window = app.get_window("main").unwrap();
-            let update = get_ipc_response::<Value>(&window, observed()).unwrap();
+            let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+                .build()
+                .unwrap();
+            let update = invoke_json(&webview, "observe_table", heads_up_observation()).unwrap();
             let mut invalid = heads_up_observation();
             invalid["snapshot"]["version"] = serde_json::json!(0);
-            assert!(
-                get_ipc_response::<Value>(&window, command_payload("observe_table", invalid))
-                    .is_err()
-            );
-            let saved = get_ipc_response::<Value>(&window, read()).unwrap();
+            assert!(invoke_json(&webview, "observe_table", invalid).is_err());
+            let saved = invoke_json(&webview, "replay_history", serde_json::json!({})).unwrap();
             assert_eq!(saved["has_current_hand"], true);
             let steps = saved["hands"][0]["steps"].as_array().unwrap();
             assert_eq!(steps.len(), 1);
@@ -260,19 +267,22 @@ mod tests {
         };
 
         let app = launch();
-        let window = app.get_window("main").unwrap();
-        let restored = get_ipc_response::<Value>(&window, read()).unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let restored = invoke_json(&webview, "replay_history", serde_json::json!({})).unwrap();
         assert_eq!(restored["warning"], Value::Null);
         assert_eq!(restored["has_current_hand"], false);
         assert_eq!(restored["hands"], before["hands"]);
-        let wager = command_payload(
+        assert!(invoke_json(
+            &webview,
             "response_to_wager",
             serde_json::json!({"opponentTotal": 194}),
-        );
-        assert!(get_ipc_response::<Value>(&window, wager).is_err());
-        let first = get_ipc_response::<Value>(&window, observed()).unwrap();
+        )
+        .is_err());
+        let first = invoke_json(&webview, "observe_table", heads_up_observation()).unwrap();
         assert_eq!(first["recorded_a_finished_hand"], false);
-        let both = get_ipc_response::<Value>(&window, read()).unwrap();
+        let both = invoke_json(&webview, "replay_history", serde_json::json!({})).unwrap();
         assert_eq!(both["hands"].as_array().unwrap().len(), 2);
         assert_eq!(both["hands"][0]["id"], 2);
         assert_eq!(both["hands"][1], before["hands"][0]);
